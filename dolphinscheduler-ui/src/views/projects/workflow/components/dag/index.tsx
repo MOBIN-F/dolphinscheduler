@@ -427,6 +427,11 @@ export default defineComponent({
             v-model:row={props.definition.workflowDefinition}
             v-model:show={nodeVariables.startModalShow}
             taskCode={nodeVariables.taskCode}
+            taskType={
+              props.definition.taskDefinitionList?.find(
+                (task: any) => String(task.code) === nodeVariables.taskCode
+              )?.taskType
+            }
           />
         )}
         {!!props.instance && (

@@ -34,6 +34,10 @@ import SeatunnelContextBar from './seatunnel-ai/context-bar'
 import AiDiffPanel from '@/components/ai-assistant/diff-panel'
 import { useAiStatus } from '@/components/ai-assistant/use-ai-status'
 import { useSeatunnelAi } from './seatunnel-ai/use-seatunnel-ai'
+import { NButton } from 'naive-ui'
+import ScriptHistoryPanel from './script-history/history-panel'
+import { useScriptHistory } from './script-history/use-script-history'
+import styles from './script-history/index.module.scss'
 import type { ITaskData, EditWorkflowDefinition } from './types'
 
 interface IDetailPanel {
@@ -135,6 +139,39 @@ const NodeDetail = defineComponent({
       ) : null
     }
 
+    // The saved versions of the script, compared with the editor or restored to it
+    const scriptHistory = useScriptHistory(projectCode, data.code)
+    const onRestore = (script: string) => {
+      model.useCustom = true
+      model.rawScript = script
+      scriptHistory.close()
+      window.$message.info(t('project.node.history_restored'))
+    }
+    const renderScriptHeader = () => (
+      <div class={styles.toolbar}>
+        <NButton
+          size='tiny'
+          secondary
+          disabled={!!seatunnelAi.pending.value?.proposal}
+          onClick={() => scriptHistory.open()}
+        >
+          {t('project.node.history_title')}
+        </NButton>
+      </div>
+    )
+    // The proposal of the AI assistant first, then the history
+    const renderSplitOverlay = () =>
+      (seatunnelAiEnabled.value ? renderAiDiff() : null) ||
+      (scriptHistory.visible.value ? (
+        <ScriptHistoryPanel
+          history={scriptHistory}
+          current={model.useCustom ? model.rawScript || '' : ''}
+          savedVersion={(data as any).version}
+          readonly={!!unref(readonly)}
+          onRestore={onRestore}
+        />
+      ) : null)
+
     expose(formRef)
 
     return () => (
@@ -151,7 +188,12 @@ const NodeDetail = defineComponent({
         }}
         splitPaths={splitPaths.value}
         middle={seatunnelAiEnabled.value ? renderAiChat : undefined}
-        splitOverlay={seatunnelAiEnabled.value ? renderAiDiff : undefined}
+        splitOverlay={
+          model.taskType === 'SEATUNNEL' ? renderSplitOverlay : undefined
+        }
+        splitHeader={
+          model.taskType === 'SEATUNNEL' ? renderScriptHeader : undefined
+        }
       />
     )
   }

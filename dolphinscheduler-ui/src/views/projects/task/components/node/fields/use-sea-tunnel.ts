@@ -70,7 +70,7 @@ export function useSeaTunnel(model: { [field: string]: any }): IJsonItem[] {
         'on-update:value': (value: boolean) => {
           if (value) {
             if (model.startupScript === 'seatunnel.sh') {
-              model.deployMode = 'local'
+              model.deployMode = 'cluster'
             }
             if (model.startupScript.includes('spark')) {
               model.deployMode = 'client'

@@ -23,4 +23,22 @@ interface TaskDefinitionJsonReq {
   taskDefinitionJson: string
 }
 
-export { ProjectCodeReq, TaskDefinitionJsonReq }
+interface TaskDefinitionVersionsReq {
+  pageNo: number
+  pageSize: number
+}
+
+// A saved version of a task definition, the task params are serialized as a JSON object
+interface TaskDefinitionVersion {
+  code: number
+  version: number
+  taskParams: Record<string, any> | string
+  operateTime: string
+}
+
+export {
+  ProjectCodeReq,
+  TaskDefinitionJsonReq,
+  TaskDefinitionVersionsReq,
+  TaskDefinitionVersion
+}

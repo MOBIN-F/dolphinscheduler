@@ -740,6 +740,22 @@ export default {
     ai_validation_warnings: 'passed ({count} notes)',
     ai_validation_skipped: 'skipped',
     ai_inline_view: 'Inline view',
+    history_title: 'History',
+    history_saved_version: 'Saved',
+    history_compare_current: 'Current editor',
+    history_compare_previous: 'Previous version',
+    history_restore: 'Restore to editor',
+    history_restore_confirm:
+      'Replace the editor content with the script of V{version}? It takes effect after you confirm and save the workflow.',
+    history_restored:
+      'Restored to the editor, it takes effect after you confirm and save the workflow',
+    history_no_script: 'This version has no custom script',
+    history_no_previous: 'No earlier version',
+    history_empty:
+      'No versions yet, a version is created when the workflow is saved',
+    history_load_more: 'Load more',
+    history_load_failed: 'Failed to load the versions',
+    history_close: 'Close',
     ai_side_by_side_view: 'Side by side view',
     add_pre_task_check_condition: 'Add pre task check condition',
     switch_condition: 'Condition',

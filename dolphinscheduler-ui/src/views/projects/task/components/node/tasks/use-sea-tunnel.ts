@@ -49,7 +49,7 @@ export function useSeaTunnel({
     startupScript: 'seatunnel.sh',
     runMode: 'RUN',
     useCustom: true,
-    deployMode: 'client',
+    deployMode: 'cluster',
     master: 'YARN',
     masterUrl: '',
     resourceFiles: [],

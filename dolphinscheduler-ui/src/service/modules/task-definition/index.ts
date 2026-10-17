@@ -16,7 +16,12 @@
  */
 
 import { axios } from '@/service/service'
-import { ProjectCodeReq, TaskDefinitionJsonReq } from './types'
+import {
+  ProjectCodeReq,
+  TaskDefinitionJsonReq,
+  TaskDefinitionVersion,
+  TaskDefinitionVersionsReq
+} from './types'
 
 export function save(
   data: TaskDefinitionJsonReq,
@@ -36,5 +41,20 @@ export function genTaskCodeList(num: number, projectCode: number) {
     params: {
       genNum: num
     }
+  })
+}
+
+export function queryTaskDefinitionVersions(
+  projectCode: number,
+  code: number,
+  params: TaskDefinitionVersionsReq
+) {
+  return axios.request<
+    unknown,
+    { totalList: TaskDefinitionVersion[]; total: number }
+  >({
+    url: `/projects/${projectCode}/task-definition/${code}/versions`,
+    method: 'get',
+    params
   })
 }

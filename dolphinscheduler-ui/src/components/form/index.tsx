@@ -46,6 +46,10 @@ const props = {
   // Rendered instead of the split elements when it returns a node, the split elements stay mounted
   splitOverlay: {
     type: Function as PropType<() => VNode | null>
+  },
+  // Rendered above the split elements, e.g. the buttons of the script editor
+  splitHeader: {
+    type: Function as PropType<() => VNode | null>
   }
 }
 
@@ -66,6 +70,7 @@ const Form = defineComponent({
     splitPaths?: string[]
     middle?: () => VNode | null
     splitOverlay?: () => VNode | null
+    splitHeader?: () => VNode | null
   }) {
     const {
       loading,
@@ -73,7 +78,8 @@ const Form = defineComponent({
       meta,
       splitPaths = [],
       middle,
-      splitOverlay
+      splitOverlay,
+      splitHeader
     } = props
     const { elements = [], ...restFormProps } = meta
 
@@ -103,6 +109,17 @@ const Form = defineComponent({
       (element) => !splitPaths.includes(element.path)
     )
     const overlay = splitOverlay ? splitOverlay() : null
+    const header = splitHeader ? splitHeader() : null
+    // The split elements stay mounted under the overlay, so the editor keeps its state
+    const renderSplit = () => (
+      <>
+        {overlay}
+        <div v-show={!overlay}>
+          {header}
+          {renderGrid(leftElements)}
+        </div>
+      </>
+    )
 
     return (
       <NSpin show={loading}>
@@ -111,14 +128,11 @@ const Form = defineComponent({
             <div class={[styles.split, styles.three]}>
               <div class={styles.settings}>{renderGrid(otherElements)}</div>
               <div class={styles.middle}>{middle()}</div>
-              <div class={styles.editor}>
-                {overlay}
-                <div v-show={!overlay}>{renderGrid(leftElements)}</div>
-              </div>
+              <div class={styles.editor}>{renderSplit()}</div>
             </div>
           ) : leftElements.length ? (
             <div class={styles.split}>
-              <div class={styles.left}>{renderGrid(leftElements)}</div>
+              <div class={styles.left}>{renderSplit()}</div>
               <div class={styles.right}>{renderGrid(otherElements)}</div>
             </div>
           ) : (

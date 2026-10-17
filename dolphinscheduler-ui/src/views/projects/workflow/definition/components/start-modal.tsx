@@ -65,8 +65,14 @@ const props = {
   },
   taskCode: {
     type: String
+  },
+  taskType: {
+    type: String
   }
 }
+
+// The environment selected by default when a SeaTunnel task is started
+const SEATUNNEL_ENVIRONMENT = 'SEATUNNEL_HOME'
 
 export default defineComponent({
   name: 'workflowDefinitionStart',
@@ -196,7 +202,40 @@ export default defineComponent({
       return false
     }
 
+    // The code of the environment selected by default, cleared when another task is started
+    const defaultEnvironmentCode = ref<string | null>(null)
+
+    const clearDefaultEnvironment = (form: any) => {
+      if (
+        defaultEnvironmentCode.value !== null &&
+        form.environmentCode === defaultEnvironmentCode.value
+      ) {
+        form.environmentCode = null
+      }
+      defaultEnvironmentCode.value = null
+    }
+
+    const selectDefaultEnvironment = (
+      form: any,
+      workerGroup: string = form.workerGroup
+    ) => {
+      defaultEnvironmentCode.value = null
+      if (props.taskType !== 'SEATUNNEL' || form.environmentCode) {
+        return
+      }
+      const environment = variables.environmentList.find(
+        (item: any) =>
+          item.label === SEATUNNEL_ENVIRONMENT &&
+          item.workerGroups?.includes(workerGroup)
+      ) as any
+      if (environment) {
+        form.environmentCode = environment.value
+        defaultEnvironmentCode.value = environment.value
+      }
+    }
+
     const restructureForm = async (form: any) => {
+      clearDefaultEnvironment(form)
       await initProjectPreferences(props.row.projectCode)
       if (projectPreferences.value?.taskPriority) {
         form.workflowInstancePriority = projectPreferences.value.taskPriority
@@ -247,10 +286,13 @@ export default defineComponent({
           form.warningGroupId = projectPreferences.value.alertGroups
         }
       }
+      selectDefaultEnvironment(form)
     }
 
-    const updateWorkerGroup = () => {
+    // Called before v-model updates the form, so the new worker group is the argument
+    const updateWorkerGroup = (workerGroup: string) => {
       startState.startForm.environmentCode = null
+      selectDefaultEnvironment(startState.startForm, workerGroup)
     }
 
     const addStartParams = () => {
