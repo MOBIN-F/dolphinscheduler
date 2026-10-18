@@ -85,6 +85,18 @@ public enum ConnectionType {
             textarea("headers", "Headers (Name: value per line)", "请求头（每行一个 名称: 值）"),
             textarea("paths", "API paths (one per line)", "接口路径（每行一个）"))),
 
+    WEBSOCKET("WebSocket", List.of(Role.SOURCE), "subscription", List.of(
+            text("url", "URL (ws:// or wss://)", "地址（ws:// 或 wss://）", true, "wss://"),
+            select("auth_type", "Authentication", "认证方式", "NONE", List.of("NONE", "BEARER", "HEADER", "MESSAGE")),
+            password("token", "Bearer token", "Bearer token", true).when("auth_type", "BEARER"),
+            text("header_name", "Header name", "请求头名称", true, "").when("auth_type", "HEADER"),
+            password("header_value", "Header value", "请求头的值", true).when("auth_type", "HEADER"),
+            secretText("auth_message", "Authentication message (sent first after the handshake)",
+                    "认证消息（握手后第一条发送）").when("auth_type", "MESSAGE"),
+            textarea("headers", "Headers (Name: value per line)", "请求头（每行一个 名称: 值）"),
+            textarea("subscriptions", "Subscription messages (one per line)", "订阅消息（每行一条）"),
+            select("format", "Message format", "消息格式", "JSON", List.of("JSON", "TEXT")))),
+
     S3("S3", List.of(Role.SINK), "path", List.of(
             text("region", "Region", "区域", true, "us-east-1"),
             text("endpoint", "Endpoint (optional)", "Endpoint（可选）", false, ""),
@@ -123,7 +135,7 @@ public enum ConnectionType {
     }
 
     /**
-     * @return what the objects of the connection are: topic, table or path
+     * @return what the objects of the connection are: topic, table, path or subscription
      */
     public String objectKind() {
         return objectKind;

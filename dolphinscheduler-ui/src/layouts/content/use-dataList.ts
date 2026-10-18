@@ -195,7 +195,18 @@ export function useDataList() {
           h(NEllipsis, null, { default: () => t('menu.datasource') }),
         key: 'datasource',
         icon: renderIcon(DatabaseOutlined),
-        children: []
+        children: [
+          {
+            label: t('menu.datasource_list'),
+            key: '/datasource',
+            icon: renderIcon(DatabaseOutlined)
+          },
+          {
+            label: t('menu.seatunnel_sync'),
+            key: '/datasource/seatunnel-sync',
+            icon: renderIcon(PartitionOutlined)
+          }
+        ]
       },
       {
         label: () => h(NEllipsis, null, { default: () => t('menu.monitor') }),

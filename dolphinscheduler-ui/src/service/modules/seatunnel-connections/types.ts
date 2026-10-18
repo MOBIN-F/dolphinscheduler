@@ -33,7 +33,7 @@ interface ConnectionTypeDef {
   type: string
   label: string
   roles: ConnectionRole[]
-  objectKind: 'topic' | 'table' | 'path'
+  objectKind: 'topic' | 'table' | 'path' | 'subscription'
   fields: ConnectionField[]
 }
 

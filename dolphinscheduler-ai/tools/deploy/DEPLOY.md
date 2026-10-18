@@ -32,7 +32,7 @@
 | master-server | `dolphinscheduler-master / dao / task-executor-3.4.2.jar`（运行时注入连接密码）、`common.properties` 增加密钥 | 是 |
 | worker-server | `dolphinscheduler-worker / task-executor-3.4.2.jar`（服务日志中隐藏注入的密码） | 是 |
 | alert-server | 无 | 否 |
-| 数据库 | 新增 3 张表，由 DBA 手动执行 SQL | — |
+| 数据库 | 新增 5 张表（AI 助手 3 张、同步链路 2 张），由 DBA 手动执行 SQL | — |
 
 > master、worker 和 api-server 要一起升级。只升级 api-server 时，使用了 `${stconn...}` 引用的任务在旧 master 上运行会失败（密码不会被替换）。
 
@@ -44,9 +44,10 @@
 | `rollback.sh` | 回滚脚本：从备份还原 libs、ui、application.yaml |
 | `api-server-libs/`、`master-server-libs/`、`worker-server-libs/` | 各服务的 jar |
 | `remove-from-api-server-libs.txt` | api-server 中要删除的 14 个旧版 AWS SDK jar |
-| `ui/dolphinscheduler-ui-3.4.2-ai.tar.gz` | 新前端（入口文件 `assets/index.aba08b18.js`） |
+| `ui/dolphinscheduler-ui-3.4.2-ai.tar.gz` | 新前端（入口文件 `assets/index.cf75dd32.js`） |
 | `application-ai.yaml` | `ai:` 配置片段 |
 | `ai_tables_mysql.sql` / `ai_tables_postgresql.sql` | 新建 3 张表（`CREATE TABLE IF NOT EXISTS`，不改已有表） |
+| `seatunnel_sync_tables_mysql.sql` / `seatunnel_sync_tables_postgresql.sql` | 新建同步链路的 2 张表（`CREATE TABLE IF NOT EXISTS`，可重复执行） |
 | `ai_conversation_add_context_*.sql` | **只用于**之前已经建过旧版 `t_ds_ai_conversation` 的环境（例如测试环境），补 `context` 列 |
 | `seatunnel-metadata-exporter/` | connector 元数据导出工具 |
 | `SHA256SUMS` | 文件校验和，安装脚本会自动校验 |
@@ -58,7 +59,8 @@
 | Java | api-server 使用 **JDK 17+**（需要 JDK，用 JRE 时会跳过引擎校验）；master / worker 的 Java 版本不变 |
 | SeaTunnel | api-server 所在机器安装 SeaTunnel 2.3.13，用于引擎校验，可选 |
 | Bedrock | api-server 所在 EC2 的实例角色能调用 Claude，见第五节 |
-| 网络 | api-server 能访问 Bedrock（`bedrock-runtime.us-east-1.amazonaws.com:443`），以及要在 AI 助手中浏览的 Kafka、数据库、S3、HTTP 接口；worker 能访问作业实际要读写的地址 |
+| 网络 | api-server 能访问 Bedrock（`bedrock-runtime.us-east-1.amazonaws.com:443`），以及要在 AI 助手中浏览的 Kafka、数据库、S3、HTTP 接口（刷新同步链路时，也要能访问任务中用正则匹配的 Kafka 和数据库）；worker 能访问作业实际要读写的地址 |
+| WebSocket（可选） | 要同步 WebSocket 数据时，每台 worker 的 SeaTunnel，以及 api-server 上用于引擎校验的 SeaTunnel，都要放入 `connector-websocket-*.jar`，并在 `connectors/plugin-mapping.properties` 末尾加一行 `seatunnel.source.WebSocket = connector-websocket`。**缺少这一行时，引擎校验仍会通过，但作业运行时报 `Plugin ... WebSocket not found`** |
 | 工具 | 服务器上有 `unzip`，用于检查 jar 版本冲突；没有时脚本给出提示，跳过这项检查 |
 
 ## 四、部署步骤
@@ -77,13 +79,17 @@ tar -xzf ds-ai-deploy-3.4.2.tar.gz && cd ds-ai-deploy
 
 **2. 建表（DBA 手动执行，只需一次）**
 
-在 DolphinScheduler 元数据库中执行 `ai_tables_mysql.sql` 或 `ai_tables_postgresql.sql`（二选一）。执行后确认：
+在 DolphinScheduler 元数据库中执行 `ai_tables_mysql.sql` 和 `seatunnel_sync_tables_mysql.sql`（PostgreSQL 用对应的 `*_postgresql.sql`）。执行后确认：
 
 ```sql
 SELECT COUNT(*) FROM t_ds_ai_conversation;
 SELECT COUNT(*) FROM t_ds_seatunnel_connection;
 SELECT COUNT(*) FROM t_ds_relation_seatunnel_connection_user;
+SELECT COUNT(*) FROM t_ds_seatunnel_sync_task;
+SELECT COUNT(*) FROM t_ds_seatunnel_sync_relation;
 ```
+
+已经部署过 AI 助手的环境，只需要再执行 `seatunnel_sync_tables_*.sql`，然后用 `--components api` 更新 api-server（master、worker 不变）。
 
 如果之前装过测试版（`t_ds_ai_conversation` 已存在、但没有 `context` 列），再执行一次 `ai_conversation_add_context_*.sql`。
 
@@ -186,6 +192,9 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | 7b | 不用选择栏，直接发送“把 <连接标识> 的 <topic> 同步到 <连接标识> 的 <表>” | 进度中显示“读取字段 …”，AI 自己取样，不要求提供样例；回复下方的“数据样例”中敏感字段已遮掩 |
 | 8 | 保存并运行该任务 | 作业成功、数据写入；任务日志和 worker 服务日志中看不到真实密码 |
 | 9 | 打开工作流实例查看该节点 | 三栏，只读，显示历史对话和选择结果 |
+| 10 | 源中心 → 同步链路总览 → 刷新全部 | 列出每个 SeaTunnel 任务读取的表 / Topic 和写入的表；正则（Kafka `pattern`、Jdbc `use_regex`、CDC 的 pattern）展开成具体的表或 Topic，每个一行 |
+| 10b | 安全中心 → SeaTunnel配置 → 新建 WebSocket 连接（例如地址 `wss://data-stream.binance.vision/ws`，订阅消息 `{"method":"SUBSCRIBE","params":["btcusdt@trade"],"id":1}`），点“测试连接”；再在 AI 助手中选择该连接和订阅 | 提示“连接成功”；选择栏显示推断出的字段和遮掩后的样例；AI 生成的 WebSocket source 带 `open_messages` 和 `schema` |
+| 11 | 按数据源类型、实例过滤后点“导出 CSV” | CSV 内容和页面一致，可用于迁移时核对受影响的表 |
 
 ## 七、回滚
 
@@ -202,7 +211,7 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 
 **方式二：只关闭 AI**：把 `application.yaml` 中的 `ai.enabled` 改为 `false`，然后重启 api-server。页面恢复为两栏；已有任务中的 `${stconn...}` 引用仍由 master 正常注入。
 
-新增的 3 张表回滚后可以保留，不影响 DolphinScheduler。
+新增的 5 张表回滚后可以保留，不影响 DolphinScheduler。
 
 ## 八、常见问题
 
@@ -217,4 +226,11 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | 测试连接报 `... needs the AI assistant to be enabled` | Kafka / HTTP 连接的浏览依赖 AI 模块，需要 `ai.enabled: true` |
 | Kafka 读不到样例或作业报 `GroupAuthorizationException` | 连接没有填“消费者组前缀”，或账号没有该前缀的消费者组权限。读样例使用 `<前缀>-dolphinscheduler-ai-sample`，作业使用 `<前缀>-ds-<任务code>` |
 | 发消息报 `not authorized to perform: bedrock:...` | 按第五节加 IAM 权限，不需要重启 |
+| 同步链路刷新报 `the class com.mysql.cj.jdbc.Driver is not found` | api-server 的 libs 中没有 MySQL JDBC 驱动，把 `mysql-connector-j` 放到 `api-server/libs` 后重启 |
+| 同步链路刷新报 `Public Key Retrieval is not allowed` | MySQL 8 的认证方式要求，在对应连接的“JDBC 参数”中填写 `allowPublicKeyRetrieval=true&useSSL=false`（或启用 SSL） |
+| 同步链路中显示“正则未展开”，原因是 `password is a parameter` | 任务没有使用已注册的连接，密码是任务参数，无法连接。在安全中心 → SeaTunnel配置 中注册该地址的连接后再刷新 |
+| 同步链路中显示“沿用上次结果” | 这次刷新连不上该数据源或没有列出权限，显示的是上次刷新的结果，原因见“刷新时间”列的提示 |
+| WebSocket 作业报 `Plugin ... pluginName='WebSocket' not found` | 运行作业的 worker 上 SeaTunnel 的 `plugin-mapping.properties` 缺少 `seatunnel.source.WebSocket = connector-websocket`，或没有放入 connector jar |
+| WebSocket 测试连接报 `rejected with HTTP 451` | 服务端拒绝 api-server 所在地区，例如币安拒绝美国 IP，改用 `data-stream.binance.vision` 或 `stream.binance.us` |
+| WebSocket 取样提示 `no message received` | 订阅消息不正确，或该订阅在取样的等待时间（`ai.connection.timeout`，默认 10 秒）内没有推送数据 |
 | 启动报 AWS SDK 相关的 `NoSuchMethodError` | libs 中残留了旧版 AWS SDK jar，执行回滚后重新安装 |

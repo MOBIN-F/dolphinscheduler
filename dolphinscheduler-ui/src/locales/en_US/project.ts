@@ -675,6 +675,8 @@ export default {
     ai_context_sink: 'Sink',
     ai_context_connection: 'Connection',
     ai_context_object: 'Topic / API',
+    ai_context_subscription:
+      'Subscription messages, or type one and press Enter',
     ai_context_database: 'Database / schema',
     ai_context_table: 'Table',
     ai_context_new_table: 'New table name',

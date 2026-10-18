@@ -2991,5 +2991,88 @@
       "defaultValue" : null,
       "description" : "Target table name for routing invalid data when error_handle_way is ROUTE_TO_TABLE"
     } ]
+  }, {
+    "name" : "WebSocket",
+    "type" : "source",
+    "required" : [ {
+      "key" : "url",
+      "type" : "string",
+      "defaultValue" : null,
+      "description" : "WebSocket server endpoint, must start with \"ws://\" or \"wss://\"",
+      "category" : "absolutely_required",
+      "group" : 1
+    } ],
+    "optional" : [ {
+      "key" : "headers",
+      "type" : "map<string,string>",
+      "defaultValue" : null,
+      "description" : "Headers attached to the WebSocket handshake request"
+    }, {
+      "key" : "open_messages",
+      "type" : "list<string>",
+      "defaultValue" : null,
+      "description" : "Messages sent to the server in order right after the handshake succeeds, usually subscription or authentication payloads. They are re-sent on every successful reconnect."
+    }, {
+      "key" : "format",
+      "type" : "enum<WebSocketMessageFormat>",
+      "defaultValue" : "JSON",
+      "description" : "Data format of the received message, only takes effect when \"schema\" is configured. The default format is json, optional text format. If you customize the delimiter of the text format, add the \"field_delimiter\" option.",
+      "optionValues" : [ "JSON", "TEXT" ]
+    }, {
+      "key" : "field_delimiter",
+      "type" : "string",
+      "defaultValue" : ",",
+      "description" : "Customize the field delimiter, only takes effect when format is text. Default value is \",\""
+    }, {
+      "key" : "connect_timeout_ms",
+      "type" : "int",
+      "defaultValue" : 12000,
+      "description" : "Handshake connect timeout in milliseconds, default value is 12000"
+    }, {
+      "key" : "ping_interval_ms",
+      "type" : "int",
+      "defaultValue" : 0,
+      "description" : "Interval in milliseconds of the WebSocket ping frame used to keep the connection alive. Value 0 disables it, default value is 0"
+    }, {
+      "key" : "enable_reconnect",
+      "type" : "boolean",
+      "defaultValue" : true,
+      "description" : "Whether to reconnect automatically after the connection is broken, default value is true"
+    }, {
+      "key" : "max_reconnect_times",
+      "type" : "int",
+      "defaultValue" : 3,
+      "description" : "Maximum consecutive reconnect attempts before the task fails, default value is 3"
+    }, {
+      "key" : "reconnect_interval_ms",
+      "type" : "int",
+      "defaultValue" : 3000,
+      "description" : "Waiting time in milliseconds before each reconnect attempt, default value is 3000"
+    }, {
+      "key" : "queue_capacity",
+      "type" : "int",
+      "defaultValue" : 1024,
+      "description" : "Capacity of the local queue buffering received messages. The receiving thread blocks once the queue is full, which back-pressures the server. Default value is 1024"
+    }, {
+      "key" : "poll_timeout_ms",
+      "type" : "int",
+      "defaultValue" : 1000,
+      "description" : "Maximum time in milliseconds that a single read waits on the local queue when no message is available, default value is 1000"
+    }, {
+      "key" : "max_records",
+      "type" : "long",
+      "defaultValue" : -1,
+      "description" : "Stop reading after this number of rows has been emitted. Only takes effect in batch mode, value -1 means unlimited. Default value is -1"
+    }, {
+      "key" : "read_timeout_ms",
+      "type" : "int",
+      "defaultValue" : -1,
+      "description" : "Stop reading after no message has been received for this many milliseconds. Only takes effect in batch mode, value -1 means unlimited. Default value is -1"
+    }, {
+      "key" : "schema",
+      "type" : "map<string,object>",
+      "defaultValue" : null,
+      "description" : "SeaTunnel Schema"
+    } ]
   } ]
 }

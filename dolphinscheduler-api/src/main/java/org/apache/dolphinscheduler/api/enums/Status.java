@@ -608,6 +608,14 @@ public enum Status {
             "访问 SeaTunnel 连接失败：{0}"),
     SEATUNNEL_CONNECTION_NOT_AUTHORIZED(1405007, "No permission to use the SeaTunnel connection {0}",
             "没有使用 SeaTunnel 连接 {0} 的权限"),
+    SEATUNNEL_SYNC_QUERY_ERROR(1405010, "Failed to query the sync lineage",
+            "查询同步链路失败"),
+    SEATUNNEL_SYNC_REFRESHING(1405011, "The sync lineage is being refreshed, try again later",
+            "同步链路正在刷新，请稍后再试"),
+    SEATUNNEL_SYNC_REFRESH_ERROR(1405012, "Failed to refresh the sync lineage: {0}",
+            "刷新同步链路失败：{0}"),
+    SEATUNNEL_SYNC_EXPORT_ERROR(1405013, "Failed to export the sync lineage",
+            "导出同步链路失败"),
             ;
 
     @Getter

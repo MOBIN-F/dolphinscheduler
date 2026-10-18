@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ~ Licensed to the Apache Software Foundation (ASF) under one or more
+  ~ contributor license agreements.  See the NOTICE file distributed with
+  ~ this work for additional information regarding copyright ownership.
+  ~ The ASF licenses this file to You under the Apache License, Version 2.0
+  ~ (the "License"); you may not use this file except in compliance with
+  ~ the License.  You may obtain a copy of the License at
+  ~
+  ~     http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing, software
+  ~ distributed under the License is distributed on an "AS IS" BASIS,
+  ~ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  ~ See the License for the specific language governing permissions and
+  ~ limitations under the License.
+  -->
+
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.apache.dolphinscheduler.dao.mapper.SeatunnelSyncRelationMapper">
+    <sql id="relationSelect">
+        select r.*, td.name as task_name, td.version as task_version, wd.name as workflow_name,
+        wd.release_state as release_state, p.name as project_name, st.refresh_status as refresh_status,
+        st.task_version as refresh_task_version, st.message as refresh_message, st.refresh_time as refresh_time
+        from t_ds_seatunnel_sync_relation r
+        join t_ds_task_definition td on td.code = r.task_code
+        left join t_ds_workflow_definition wd on wd.code = r.workflow_code
+        left join t_ds_project p on p.code = r.project_code
+        left join t_ds_seatunnel_sync_task st on st.task_code = r.task_code
+        <where>
+        <if test="q.projectCodes != null">
+            and r.project_code in
+            <foreach collection="q.projectCodes" item="projectCode" open="(" separator="," close=")">#{projectCode}</foreach>
+        </if>
+        <if test="q.projectCode != null">and r.project_code = #{q.projectCode}</if>
+        <if test="q.releaseState != null">and wd.release_state = #{q.releaseState}</if>
+        <if test="q.mode != null and q.mode != ''">and r.source_mode = #{q.mode}</if>
+        <if test="q.stale != null">and r.stale = #{q.stale}</if>
+        <if test="q.categories != null and q.categories.size() > 0">
+            <choose>
+                <when test="q.direction == 'SOURCE'">and r.source_category in <foreach collection="q.categories" item="c" open="(" separator="," close=")">#{c}</foreach></when>
+                <when test="q.direction == 'SINK'">and r.sink_category in <foreach collection="q.categories" item="c" open="(" separator="," close=")">#{c}</foreach></when>
+                <otherwise>and (r.source_category in <foreach collection="q.categories" item="c" open="(" separator="," close=")">#{c}</foreach> or r.sink_category in <foreach collection="q.categories" item="c" open="(" separator="," close=")">#{c}</foreach>)</otherwise>
+            </choose>
+        </if>
+        <if test="q.address != null and q.address != ''">
+            <choose>
+                <when test="q.direction == 'SOURCE'">and r.source_address = #{q.address}</when>
+                <when test="q.direction == 'SINK'">and r.sink_address = #{q.address}</when>
+                <otherwise>and (r.source_address = #{q.address} or r.sink_address = #{q.address})</otherwise>
+            </choose>
+        </if>
+        <if test="q.connKey != null and q.connKey != ''">
+            <choose>
+                <when test="q.direction == 'SOURCE'">and r.source_conn_key = #{q.connKey}</when>
+                <when test="q.direction == 'SINK'">and r.sink_conn_key = #{q.connKey}</when>
+                <otherwise>and (r.source_conn_key = #{q.connKey} or r.sink_conn_key = #{q.connKey})</otherwise>
+            </choose>
+        </if>
+        <if test="q.keywordPattern != null and q.keywordPattern != ''">
+            <choose>
+                <when test="q.direction == 'SOURCE'">and (r.source_object_name like #{q.keywordPattern} or r.source_database_name like #{q.keywordPattern})</when>
+                <when test="q.direction == 'SINK'">and (r.sink_object_name like #{q.keywordPattern} or r.sink_database_name like #{q.keywordPattern})</when>
+                <otherwise>and (r.source_object_name like #{q.keywordPattern} or r.source_database_name like #{q.keywordPattern}
+                    or r.sink_object_name like #{q.keywordPattern} or r.sink_database_name like #{q.keywordPattern})</otherwise>
+            </choose>
+        </if>
+        </where>
+        order by p.name, wd.name, td.name, r.source_database_name, r.source_object_name, r.sink_object_name, r.id
+    </sql>
+
+    <select id="queryRelations" resultType="org.apache.dolphinscheduler.dao.model.SeatunnelSyncRelationRow">
+        <include refid="relationSelect"/>
+    </select>
+
+    <select id="queryRelationList" resultType="org.apache.dolphinscheduler.dao.model.SeatunnelSyncRelationRow">
+        <include refid="relationSelect"/>
+    </select>
+
+    <select id="countRunsByState" resultType="org.apache.dolphinscheduler.dao.model.SeatunnelTaskRunStat">
+        select task_code, state, count(*) as run_count
+        from t_ds_task_instance
+        where submit_time >= #{since}
+        and task_code in
+        <foreach collection="taskCodes" item="taskCode" open="(" separator="," close=")">#{taskCode}</foreach>
+        group by task_code, state
+    </select>
+
+    <select id="queryLastRuns" resultType="org.apache.dolphinscheduler.dao.model.SeatunnelTaskRunStat">
+        select ti.task_code, ti.state, 1 as run_count, ti.start_time, ti.end_time
+        from t_ds_task_instance ti
+        where ti.id in (
+            select max(id) from t_ds_task_instance
+            where task_code in
+            <foreach collection="taskCodes" item="taskCode" open="(" separator="," close=")">#{taskCode}</foreach>
+            group by task_code
+        )
+    </select>
+</mapper>

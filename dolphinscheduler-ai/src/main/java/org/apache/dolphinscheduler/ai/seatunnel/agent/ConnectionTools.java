@@ -60,11 +60,11 @@ class ConnectionTools {
     private static final int MAX_LISTED = 200;
     private static final Pattern PARAMETER = Pattern.compile("\\$\\{([^}]*)}");
     private static final List<ConnectionType> INLINE_TYPES = List.of(ConnectionType.KAFKA, ConnectionType.MYSQL,
-            ConnectionType.POSTGRESQL, ConnectionType.CLICKHOUSE, ConnectionType.HTTP);
+            ConnectionType.POSTGRESQL, ConnectionType.CLICKHOUSE, ConnectionType.HTTP, ConnectionType.WEBSOCKET);
     /**
      * Fields not listed for the LLM: long values without information for the config
      */
-    private static final Set<String> HIDDEN_PARAMS = Set.of("headers", "paths");
+    private static final Set<String> HIDDEN_PARAMS = Set.of("headers", "paths", "subscriptions");
 
     List<ToolSpecification> specifications() {
         JsonObjectSchema connection = JsonObjectSchema.builder()
@@ -96,11 +96,13 @@ class ConnectionTools {
                 ToolSpecification.builder()
                         .name(DESCRIBE_OBJECT)
                         .description("Read the fields of a topic (samples the latest messages), a table "
-                                + "(database.table or schema.table) or an API path of a connection. Call it "
-                                + "instead of asking the user for the fields or sample data.")
+                                + "(database.table or schema.table), an API path, or a WebSocket subscription "
+                                + "message (connects, subscribes and samples the pushed messages) of a connection. "
+                                + "Call it instead of asking the user for the fields or sample data.")
                         .parameters(JsonObjectSchema.builder()
                                 .addProperty("connection", connection)
-                                .addStringProperty("object", "The topic, database.table, schema.table or API path")
+                                .addStringProperty("object", "The topic, database.table, schema.table, API path, "
+                                        + "or the WebSocket subscription message sent after connecting")
                                 .required("connection", "object")
                                 .build())
                         .build());
@@ -257,8 +259,9 @@ class ConnectionTools {
             }
             ConnectionSelection selection = new ConnectionSelection(role, connection,
                     connection.type() == ConnectionType.KAFKA || connection.type() == ConnectionType.HTTP
-                            ? List.of(object)
-                            : List.of(),
+                            || connection.type() == ConnectionType.WEBSOCKET
+                                    ? List.of(object)
+                                    : List.of(),
                     null, null, null, List.of(), consumerGroup);
             if (role == Role.SOURCE) {
                 context.usedConnections().add(selection);
@@ -335,8 +338,11 @@ class ConnectionTools {
                         .map(String::trim).filter(server -> !server.isEmpty())
                         .map(ConnectionTools::hostOf).collect(Collectors.toList());
             case HTTP:
+            case WEBSOCKET:
                 try {
-                    String host = URI.create(connection.param("base_url").trim()).getHost();
+                    String host = URI.create(connection.param(connection.type() == ConnectionType.HTTP
+                            ? "base_url"
+                            : "url").trim()).getHost();
                     return host == null ? List.of() : List.of(host);
                 } catch (IllegalArgumentException e) {
                     return List.of();

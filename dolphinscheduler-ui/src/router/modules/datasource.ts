@@ -35,7 +35,18 @@ export default {
       meta: {
         title: '数据源中心',
         activeMenu: 'datasource',
-        showSide: false,
+        showSide: true,
+        auth: []
+      }
+    },
+    {
+      path: '/datasource/seatunnel-sync',
+      name: 'datasource-seatunnel-sync',
+      component: components['datasource-seatunnel-sync'],
+      meta: {
+        title: '同步链路总览',
+        activeMenu: 'datasource',
+        showSide: true,
         auth: []
       }
     }

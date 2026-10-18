@@ -20,6 +20,8 @@ export default {
   project: '项目管理',
   resources: '资源中心',
   datasource: '源中心',
+  datasource_list: '数据源列表',
+  seatunnel_sync: '同步链路总览',
   monitor: '监控中心',
   security: '安全中心',
   ui_setting: '界面设置',

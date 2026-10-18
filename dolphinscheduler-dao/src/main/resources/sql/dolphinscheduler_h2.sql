@@ -1384,6 +1384,61 @@ CREATE TABLE t_ds_relation_seatunnel_connection_user
     UNIQUE KEY uniq_seatunnel_connection_user (user_id, connection_id)
 );
 
+-- ----------------------------
+-- Table structure for t_ds_seatunnel_sync_task
+-- ----------------------------
+DROP TABLE IF EXISTS t_ds_seatunnel_sync_task CASCADE;
+CREATE TABLE t_ds_seatunnel_sync_task
+(
+    id int NOT NULL AUTO_INCREMENT,
+    task_code bigint(20) NOT NULL,
+    project_code bigint(20) NOT NULL,
+    workflow_code bigint(20) DEFAULT NULL,
+    task_version int DEFAULT NULL,
+    refresh_status varchar(16) DEFAULT NULL,
+    message text DEFAULT NULL,
+    refresh_user int DEFAULT NULL,
+    refresh_time datetime DEFAULT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uniq_seatunnel_sync_task (task_code)
+);
+
+-- ----------------------------
+-- Table structure for t_ds_seatunnel_sync_relation
+-- ----------------------------
+DROP TABLE IF EXISTS t_ds_seatunnel_sync_relation CASCADE;
+CREATE TABLE t_ds_seatunnel_sync_relation
+(
+    id bigint NOT NULL AUTO_INCREMENT,
+    task_code bigint(20) NOT NULL,
+    project_code bigint(20) NOT NULL,
+    workflow_code bigint(20) DEFAULT NULL,
+    source_category varchar(64) DEFAULT NULL,
+    source_plugin varchar(64) DEFAULT NULL,
+    source_conn_key varchar(64) DEFAULT NULL,
+    source_address varchar(1024) DEFAULT NULL,
+    source_database_name varchar(255) DEFAULT NULL,
+    source_object_name varchar(1024) DEFAULT NULL,
+    source_rule varchar(1024) DEFAULT NULL,
+    source_mode varchar(16) DEFAULT NULL,
+    sink_category varchar(64) DEFAULT NULL,
+    sink_plugin varchar(64) DEFAULT NULL,
+    sink_conn_key varchar(64) DEFAULT NULL,
+    sink_address varchar(1024) DEFAULT NULL,
+    sink_database_name varchar(255) DEFAULT NULL,
+    sink_object_name varchar(1024) DEFAULT NULL,
+    sink_rule varchar(1024) DEFAULT NULL,
+    sink_mode varchar(16) DEFAULT NULL,
+    stale tinyint DEFAULT NULL,
+    create_time datetime DEFAULT NULL,
+    PRIMARY KEY (id),
+    KEY idx_seatunnel_sync_relation_task (task_code),
+    KEY idx_seatunnel_sync_relation_source (source_category, source_address),
+    KEY idx_seatunnel_sync_relation_sink (sink_category, sink_address),
+    KEY idx_seatunnel_sync_relation_source_object (source_object_name),
+    KEY idx_seatunnel_sync_relation_sink_object (sink_object_name)
+);
+
 
 
 DROP TABLE IF EXISTS t_ds_relation_sub_workflow;

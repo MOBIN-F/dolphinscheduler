@@ -1389,6 +1389,61 @@ CREATE TABLE t_ds_relation_seatunnel_connection_user
     CONSTRAINT uniq_seatunnel_connection_user UNIQUE (user_id, connection_id)
 );
 
+--
+-- Table structure for t_ds_seatunnel_sync_task
+--
+DROP TABLE IF EXISTS t_ds_seatunnel_sync_task;
+CREATE TABLE t_ds_seatunnel_sync_task
+(
+    id serial NOT NULL,
+    task_code bigint NOT NULL,
+    project_code bigint NOT NULL,
+    workflow_code bigint DEFAULT NULL,
+    task_version int DEFAULT NULL,
+    refresh_status varchar(16) DEFAULT NULL,
+    message text DEFAULT NULL,
+    refresh_user int DEFAULT NULL,
+    refresh_time timestamp DEFAULT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uniq_seatunnel_sync_task UNIQUE (task_code)
+);
+
+--
+-- Table structure for t_ds_seatunnel_sync_relation
+--
+DROP TABLE IF EXISTS t_ds_seatunnel_sync_relation;
+CREATE TABLE t_ds_seatunnel_sync_relation
+(
+    id bigserial NOT NULL,
+    task_code bigint NOT NULL,
+    project_code bigint NOT NULL,
+    workflow_code bigint DEFAULT NULL,
+    source_category varchar(64) DEFAULT NULL,
+    source_plugin varchar(64) DEFAULT NULL,
+    source_conn_key varchar(64) DEFAULT NULL,
+    source_address varchar(1024) DEFAULT NULL,
+    source_database_name varchar(255) DEFAULT NULL,
+    source_object_name varchar(1024) DEFAULT NULL,
+    source_rule varchar(1024) DEFAULT NULL,
+    source_mode varchar(16) DEFAULT NULL,
+    sink_category varchar(64) DEFAULT NULL,
+    sink_plugin varchar(64) DEFAULT NULL,
+    sink_conn_key varchar(64) DEFAULT NULL,
+    sink_address varchar(1024) DEFAULT NULL,
+    sink_database_name varchar(255) DEFAULT NULL,
+    sink_object_name varchar(1024) DEFAULT NULL,
+    sink_rule varchar(1024) DEFAULT NULL,
+    sink_mode varchar(16) DEFAULT NULL,
+    stale smallint DEFAULT NULL,
+    create_time timestamp DEFAULT NULL,
+    PRIMARY KEY (id)
+);
+CREATE INDEX idx_seatunnel_sync_relation_task ON t_ds_seatunnel_sync_relation (task_code);
+CREATE INDEX idx_seatunnel_sync_relation_source ON t_ds_seatunnel_sync_relation (source_category, source_address);
+CREATE INDEX idx_seatunnel_sync_relation_sink ON t_ds_seatunnel_sync_relation (sink_category, sink_address);
+CREATE INDEX idx_seatunnel_sync_relation_source_object ON t_ds_seatunnel_sync_relation (source_object_name);
+CREATE INDEX idx_seatunnel_sync_relation_sink_object ON t_ds_seatunnel_sync_relation (sink_object_name);
+
 
 DROP TABLE IF EXISTS t_ds_relation_sub_workflow;
 CREATE TABLE t_ds_relation_sub_workflow (

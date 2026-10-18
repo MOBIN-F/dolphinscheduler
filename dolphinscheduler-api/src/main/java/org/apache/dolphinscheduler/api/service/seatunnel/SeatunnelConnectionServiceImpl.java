@@ -311,12 +311,14 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
                 descriptions.add(browse(connection, browser -> browser.describe(connection, object)));
             }
         }
-        if (connection.type() == ConnectionType.HTTP) {
+        if (connection.type() == ConnectionType.HTTP || connection.type() == ConnectionType.WEBSOCKET) {
             for (ConnectionField field : connection.type().fields()) {
                 if (field.secret() && connection.hasSecret(field.key())) {
                     references.put(connection.placeholder(field.key()), connection.secret(field.key()));
                 }
             }
+        }
+        if (connection.type() == ConnectionType.HTTP) {
             references.put(connection.placeholder("basic_auth"), Base64.getEncoder().encodeToString(
                     (connection.param("basic_username") + ":" + connection.secret("basic_password"))
                             .getBytes(StandardCharsets.UTF_8)));
@@ -372,6 +374,12 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
                         browser -> browser.describe(connection, object));
             }
         };
+    }
+
+    @Override
+    public List<org.apache.dolphinscheduler.ai.connection.SeatunnelConnection> allConnections() {
+        return connectionDao.queryAll().stream().map(SeatunnelConnectionServiceImpl::toConnection)
+                .collect(Collectors.toList());
     }
 
     @Override
@@ -514,6 +522,14 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
         String baseUrl = values.getOrDefault("base_url", "");
         if (type == ConnectionType.HTTP && !baseUrl.matches("(?i)https?://[^/\\s]+.*")) {
             throw invalid("the base URL must start with http:// or https://");
+        }
+        String url = values.getOrDefault("url", "");
+        if (type == ConnectionType.WEBSOCKET && !url.matches("(?i)wss?://[^/\\s]+.*")) {
+            throw invalid("the url must start with ws:// or wss://");
+        }
+        if (type == ConnectionType.WEBSOCKET && "HEADER".equals(values.get("auth_type"))
+                && !values.getOrDefault("header_name", "").matches("[A-Za-z0-9!#$%&'*+.^_`|~-]+")) {
+            throw invalid("the header name is not valid");
         }
     }
 

@@ -98,4 +98,10 @@ public interface SeatunnelConnectionService {
      * references already saved in the tasks are not checked again.
      */
     void checkReferences(User loginUser, List<? extends TaskDefinition> taskDefinitions);
+
+    /**
+     * All the registered connections with their secrets, for the server only (e.g. to expand the regular expressions
+     * of the synchronization relations), never returned to a client.
+     */
+    List<org.apache.dolphinscheduler.ai.connection.SeatunnelConnection> allConnections();
 }

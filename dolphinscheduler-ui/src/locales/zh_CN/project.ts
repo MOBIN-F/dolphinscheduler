@@ -656,6 +656,7 @@ export default {
     ai_context_sink: '目标',
     ai_context_connection: '选择连接',
     ai_context_object: '选择 topic / 接口',
+    ai_context_subscription: '选择订阅消息，也可直接输入后回车',
     ai_context_database: '库 / schema',
     ai_context_table: '表',
     ai_context_new_table: '新表名',

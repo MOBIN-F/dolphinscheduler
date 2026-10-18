@@ -150,6 +150,25 @@ public class SeatunnelConnectionServiceTest {
         kafka.setSecrets(Collections.singletonMap("sasl_password", "has\"quote"));
         when(connectionDao.queryByKey("kafka_prod")).thenReturn(Optional.empty());
         assertThrowsServiceException(Status.SEATUNNEL_CONNECTION_PARAM_INVALID, () -> service.create(admin, kafka));
+
+        // A WebSocket url is ws:// or wss://, a header name is a token
+        SeatunnelConnectionRequest websocket = new SeatunnelConnectionRequest();
+        websocket.setConnKey("binance");
+        websocket.setName("Binance");
+        websocket.setType("WEBSOCKET");
+        websocket.setParams(new HashMap<>(Collections.singletonMap("url", "https://data-stream.binance.vision/ws")));
+        websocket.setSecrets(Collections.emptyMap());
+        when(connectionDao.queryByKey("binance")).thenReturn(Optional.empty());
+        assertThrowsServiceException(Status.SEATUNNEL_CONNECTION_PARAM_INVALID,
+                () -> service.create(admin, websocket));
+        websocket.getParams().put("url", "wss://data-stream.binance.vision/ws");
+        websocket.getParams().put("auth_type", "HEADER");
+        websocket.getParams().put("header_name", "X API KEY");
+        websocket.setSecrets(Collections.singletonMap("header_value", "k"));
+        assertThrowsServiceException(Status.SEATUNNEL_CONNECTION_PARAM_INVALID,
+                () -> service.create(admin, websocket));
+        websocket.getParams().put("header_name", "X-API-KEY");
+        Assertions.assertEquals("WEBSOCKET", service.create(admin, websocket).getType());
     }
 
     @Test

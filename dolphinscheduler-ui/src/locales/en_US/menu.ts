@@ -20,6 +20,8 @@ export default {
   project: 'Project',
   resources: 'Resources',
   datasource: 'Datasource',
+  datasource_list: 'Datasource List',
+  seatunnel_sync: 'Sync Lineage',
   monitor: 'Monitor',
   security: 'Security',
   project_overview: 'Project Overview',

@@ -207,7 +207,8 @@ public class ConnectionSelectionTest {
     public void testKafkaErrorsExplained() {
         KafkaConnectionBrowser browser = new KafkaConnectionBrowser(Duration.ofSeconds(10));
         SeatunnelConnection plain = new SeatunnelConnection("k", "K", ConnectionType.KAFKA,
-                Map.of("bootstrap_servers", "kafka-1.example.com:9093", "security_protocol", "SASL_PLAINTEXT"), Map.of());
+                Map.of("bootstrap_servers", "kafka-1.example.com:9093", "security_protocol", "SASL_PLAINTEXT"),
+                Map.of());
         String timeout = browser.explain(new java.util.concurrent.ExecutionException(
                 new org.apache.kafka.common.errors.TimeoutException("Timed out")), plain, "orders");
         Assertions.assertTrue(timeout.contains("within 10s") && timeout.contains("SASL_SSL"), timeout);
@@ -260,5 +261,44 @@ public class ConnectionSelectionTest {
         JsonFieldInferrer.RecordSchema single = JsonFieldInferrer.records(mapper.readTree("{\"a\":1}"));
         Assertions.assertNull(single.recordPath());
         Assertions.assertEquals("a", single.fields().get(0).name());
+    }
+
+    @Test
+    public void testWebSocketBlocks() {
+        String subscription = "{\"method\":\"SUBSCRIBE\",\"params\":[\"btcusdt@trade\"],\"id\":1}";
+        SeatunnelConnection plain = new SeatunnelConnection("binance", "Binance", ConnectionType.WEBSOCKET,
+                Map.of("url", "wss://data-stream.binance.vision/ws", "auth_type", "NONE", "headers", "X-App: ds"),
+                Map.of());
+        String block = new ConnectionSelection(Role.SOURCE, plain, List.of(subscription), null, null, null,
+                List.of()).toPrompt();
+        Assertions.assertTrue(block.contains("WebSocket {"), block);
+        Assertions.assertTrue(block.contains("url = \"wss://data-stream.binance.vision/ws\""), block);
+        Assertions.assertTrue(block.contains("\"X-App\" = \"ds\""), block);
+        Assertions.assertTrue(block.contains("open_messages = [\"{\\\"method\\\":\\\"SUBSCRIBE\\\""), block);
+        Assertions.assertTrue(block.contains("format = \"json\""), block);
+        Assertions.assertTrue(block.contains("max_records or read_timeout_ms"), block);
+
+        SeatunnelConnection message = new SeatunnelConnection("ws_auth", "WS", ConnectionType.WEBSOCKET,
+                Map.of("url", "wss://ws.example.com/feed", "auth_type", "MESSAGE", "format", "TEXT"),
+                Map.of("auth_message", MASK));
+        String auth = new ConnectionSelection(Role.SOURCE, message, List.of("sub-a", "sub-b"), null, null, null,
+                List.of()).toPrompt();
+        Assertions.assertTrue(auth.contains(
+                "open_messages = [\"${stconn.ws_auth.auth_message}\", \"sub-a\", \"sub-b\"]"), auth);
+        Assertions.assertTrue(auth.contains("format = \"text\""), auth);
+        Assertions.assertFalse(auth.contains("headers {"), auth);
+
+        SeatunnelConnection bearer = new SeatunnelConnection("ws_bearer", "WS", ConnectionType.WEBSOCKET,
+                Map.of("url", "wss://ws.example.com/feed", "auth_type", "BEARER"), Map.of("token", MASK));
+        Assertions.assertTrue(new ConnectionSelection(Role.SOURCE, bearer, List.of(), null, null, null, List.of())
+                .toPrompt().contains("Authorization = \"Bearer ${stconn.ws_bearer.token}\""));
+        SeatunnelConnection header = new SeatunnelConnection("ws_key", "WS", ConnectionType.WEBSOCKET,
+                Map.of("url", "wss://ws.example.com/feed", "auth_type", "HEADER", "header_name", "X-API-KEY"),
+                Map.of("header_value", MASK));
+        String headerBlock = new ConnectionSelection(Role.SOURCE, header, List.of(), null, null, null, List.of())
+                .toPrompt();
+        Assertions.assertTrue(headerBlock.contains("\"X-API-KEY\" = \"${stconn.ws_key.header_value}\""),
+                headerBlock);
+        Assertions.assertFalse(headerBlock.contains("open_messages = ["), headerBlock);
     }
 }

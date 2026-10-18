@@ -19,6 +19,7 @@ package org.apache.dolphinscheduler.ai.config;
 
 import org.apache.dolphinscheduler.ai.connection.HttpConnectionBrowser;
 import org.apache.dolphinscheduler.ai.connection.KafkaConnectionBrowser;
+import org.apache.dolphinscheduler.ai.connection.WebSocketConnectionBrowser;
 import org.apache.dolphinscheduler.ai.llm.BedrockChatModels;
 import org.apache.dolphinscheduler.ai.llm.TokenUsageLogger;
 import org.apache.dolphinscheduler.ai.seatunnel.agent.HttpSampleFetcher;
@@ -26,6 +27,7 @@ import org.apache.dolphinscheduler.ai.seatunnel.agent.SeatunnelConfigAgent;
 import org.apache.dolphinscheduler.ai.seatunnel.metadata.ConnectorMetadataRepository;
 import org.apache.dolphinscheduler.ai.seatunnel.validation.HoconValidator;
 import org.apache.dolphinscheduler.ai.seatunnel.validation.SeatunnelEngineChecker;
+import org.apache.dolphinscheduler.ai.security.HostGuard;
 import org.apache.dolphinscheduler.ai.security.SensitiveData;
 
 import java.util.List;
@@ -72,6 +74,13 @@ public class AiConfiguration {
     @ConditionalOnProperty(prefix = "ai", name = "enabled", havingValue = "true")
     public KafkaConnectionBrowser kafkaConnectionBrowser(AiProperties properties) {
         return new KafkaConnectionBrowser(properties.getConnection().getTimeout());
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "ai", name = "enabled", havingValue = "true")
+    public WebSocketConnectionBrowser webSocketConnectionBrowser(AiProperties properties) {
+        return new WebSocketConnectionBrowser(properties.getConnection().getTimeout(),
+                new HostGuard(properties.getHttpSample().getDeniedHosts(), false));
     }
 
     @Bean

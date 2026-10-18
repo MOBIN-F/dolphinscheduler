@@ -29,7 +29,8 @@ import java.util.stream.Collectors;
  * fields. Rendered into the prompt, the secrets are references replaced by the master when the task runs.
  *
  * @param connection   the connection, its secrets are masked
- * @param objects      the selected topics, tables ({@code database.table} or {@code schema.table}) or API paths
+ * @param objects      the selected topics, tables ({@code database.table} or {@code schema.table}), API paths or
+ *                     WebSocket subscription messages
  * @param newTable     the table to create in the sink database, instead of an existing table
  * @param path         the target path of an S3 sink
  * @param fileFormat   the file format of an S3 sink, e.g. parquet
@@ -80,6 +81,12 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                             : "use exactly \"" + consumerGroup + "\"")
                     .append(".\n");
         }
+        if (connection.type() == ConnectionType.WEBSOCKET) {
+            text.append("WebSocket is a streaming source: the messages are parsed with `schema` (format json or text, "
+                    + "write the schema from the source fields). With job.mode = \"BATCH\" set max_records or "
+                    + "read_timeout_ms, otherwise the job never ends. Keep open_messages in this order, the first "
+                    + "messages authenticate and subscribe.\n");
+        }
         if (newTable != null && !newTable.isEmpty()) {
             text.append("The target table `").append(newTable).append("` does not exist: create it from the source "
                     + "fields with generate_sink_sql = true and schema_save_mode = \"CREATE_SCHEMA_WHEN_NOT_EXIST\".\n");
@@ -114,6 +121,8 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                 return "Clickhouse";
             case HTTP:
                 return "Http";
+            case WEBSOCKET:
+                return "WebSocket";
             case S3:
                 return "S3File";
             default:
@@ -132,6 +141,8 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                 return clickhouseOptions();
             case HTTP:
                 return httpOptions();
+            case WEBSOCKET:
+                return websocketOptions();
             case S3:
                 return s3Options();
             default:
@@ -223,6 +234,53 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
         } else if (auth.equals("BASIC")) {
             headers.add("Authorization = " + quote("Basic " + connection.placeholder("basic_auth")));
         }
+        headers.addAll(plainHeaders());
+        if (!headers.isEmpty()) {
+            lines.add("headers {");
+            headers.forEach(header -> lines.add("  " + header));
+            lines.add("}");
+        }
+        return lines;
+    }
+
+    /**
+     * The url, the headers with the authentication, then the authentication message and the selected subscriptions
+     * as open_messages.
+     */
+    private List<String> websocketOptions() {
+        List<String> lines = new ArrayList<>();
+        lines.add("url = " + quote(connection.param("url")));
+        List<String> headers = new ArrayList<>();
+        String auth = connection.param("auth_type");
+        if (auth.equals("BEARER")) {
+            headers.add("Authorization = " + quote("Bearer " + connection.placeholder("token")));
+        } else if (auth.equals("HEADER") && !connection.param("header_name").isEmpty()) {
+            headers.add(quote(connection.param("header_name").trim()) + " = "
+                    + quote(connection.placeholder("header_value")));
+        }
+        headers.addAll(plainHeaders());
+        if (!headers.isEmpty()) {
+            lines.add("headers {");
+            headers.forEach(header -> lines.add("  " + header));
+            lines.add("}");
+        }
+        List<String> messages = new ArrayList<>();
+        if (auth.equals("MESSAGE") && connection.hasSecret("auth_message")) {
+            messages.add(quote(connection.placeholder("auth_message")));
+        }
+        objects.forEach(object -> messages.add(quote(object)));
+        if (!messages.isEmpty()) {
+            lines.add("open_messages = [" + String.join(", ", messages) + "]");
+        }
+        lines.add("format = " + quote(connection.param("format").toLowerCase(java.util.Locale.ROOT)));
+        return lines;
+    }
+
+    /**
+     * The headers which are not secret, one {@code Name: value} per line.
+     */
+    private List<String> plainHeaders() {
+        List<String> headers = new ArrayList<>();
         for (String header : connection.param("headers").split("\\r?\\n")) {
             int colon = header.indexOf(':');
             if (colon > 0) {
@@ -230,12 +288,7 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                         + quote(header.substring(colon + 1).trim()));
             }
         }
-        if (!headers.isEmpty()) {
-            lines.add("headers {");
-            headers.forEach(header -> lines.add("  " + header));
-            lines.add("}");
-        }
-        return lines;
+        return headers;
     }
 
     private List<String> s3Options() {

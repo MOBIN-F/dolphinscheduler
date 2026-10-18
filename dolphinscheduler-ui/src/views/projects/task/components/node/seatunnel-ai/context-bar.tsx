@@ -138,33 +138,49 @@ export default defineComponent({
     /**
      * Kafka topics or HTTP paths: one level
      */
-    const renderFlatObjects = (role: ConnectionRole, multiple: boolean) => {
+    // A WebSocket subscription is a long JSON message, the full text is in the value and the tooltip
+    const shortLabel = (text: string) =>
+      text.length > 32 ? text.slice(0, 30) + '...' : text
+
+    const renderFlatObjects = (
+      role: ConnectionRole,
+      multiple: boolean,
+      placeholder = t('project.node.ai_context_object')
+    ) => {
       const item = props.context.selection(role)
       const key = item.connectionKey
       const options = listed(key).map((node) => ({
-        label: node.name,
+        label: shortLabel(node.name),
         value: node.path
       }))
+      // The objects typed by the user are not listed
+      item.objects
+        .filter((object) => !options.some((option) => option.value === object))
+        .forEach((object) =>
+          options.push({ label: shortLabel(object), value: object })
+        )
       return (
-        <NSelect
-          size='small'
-          filterable
-          tag
-          multiple={multiple}
-          disabled={props.readonly}
-          loading={isLoading(key)}
-          placeholder={typePlaceholder(
-            key,
-            '',
-            t('project.node.ai_context_object')
-          )}
-          value={multiple ? item.objects : item.objects[0] || null}
-          options={options}
-          onFocus={() => key && browse(key)}
-          onUpdateValue={(value: string | string[] | null) =>
-            onObjects(role, Array.isArray(value) ? value : value ? [value] : [])
-          }
-        />
+        <div class={styles.objects} title={item.objects.join('\n')}>
+          <NSelect
+            size='small'
+            filterable
+            tag
+            multiple={multiple}
+            maxTagCount={multiple ? 1 : undefined}
+            disabled={props.readonly}
+            loading={isLoading(key)}
+            placeholder={typePlaceholder(key, '', placeholder)}
+            value={multiple ? item.objects : item.objects[0] || null}
+            options={options}
+            onFocus={() => key && browse(key)}
+            onUpdateValue={(value: string | string[] | null) =>
+              onObjects(
+                role,
+                Array.isArray(value) ? value : value ? [value] : []
+              )
+            }
+          />
+        </div>
       )
     }
 
@@ -424,6 +440,12 @@ export default defineComponent({
           {type?.objectKind === 'topic' &&
             renderFlatObjects(role, role === 'SOURCE')}
           {type?.type === 'HTTP' && renderFlatObjects(role, false)}
+          {type?.type === 'WEBSOCKET' &&
+            renderFlatObjects(
+              role,
+              true,
+              t('project.node.ai_context_subscription')
+            )}
           {type?.type === 'S3' && renderS3(role)}
           <span class={styles.status}>{renderStatus(role)}</span>
         </div>

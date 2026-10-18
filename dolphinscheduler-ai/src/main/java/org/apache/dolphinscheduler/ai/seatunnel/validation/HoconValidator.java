@@ -74,9 +74,9 @@ public class HoconValidator {
     /**
      * A plugin block in a section, e.g. {@code Jdbc { ... }} in {@code source { ... }}.
      */
-    record PluginBlock(String section, String name, String body, int line) {
+    public record PluginBlock(String section, String name, String body, int line) {
 
-        String location() {
+        public String location() {
             return section + "." + name;
         }
     }
@@ -409,7 +409,7 @@ public class HoconValidator {
      * Extract the plugin blocks of the source / transform / sink sections from the raw text, the blocks with the
      * same connector name are kept separately (the HOCON parser would merge them).
      */
-    static List<PluginBlock> extractBlocks(String text) {
+    public static List<PluginBlock> extractBlocks(String text) {
         List<PluginBlock> blocks = new ArrayList<>();
         Deque<int[]> openPositions = new ArrayDeque<>();
         Deque<String> openNames = new ArrayDeque<>();
