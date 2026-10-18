@@ -226,6 +226,8 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | 测试连接报 `... needs the AI assistant to be enabled` | Kafka / HTTP 连接的浏览依赖 AI 模块，需要 `ai.enabled: true` |
 | Kafka 读不到样例或作业报 `GroupAuthorizationException` | 连接没有填“消费者组前缀”，或账号没有该前缀的消费者组权限。读样例使用 `<前缀>-dolphinscheduler-ai-sample`，作业使用 `<前缀>-ds-<任务code>` |
 | 发消息报 `not authorized to perform: bedrock:...` | 按第五节加 IAM 权限，不需要重启 |
+| AI 调用接口报 `the request contains a credential … is neither an address the user wrote` | 请求带了 token 或密码，但目标地址不是用户在对话中写过的，也不是选中的连接。凭证只发往这些地址：在消息里写出完整地址，或在安全中心登记该接口。不带凭证的公共接口可以直接调用 |
+| 希望 AI 只能调用用户写过的地址 | 在 `application.yaml` 的 `ai.http-sample` 下设置 `only-user-hosts: true`；要禁止访问内网，可在 `denied-hosts` 中加入网段，例如 `10.0.0.0/8` |
 | 同步链路刷新报 `the class com.mysql.cj.jdbc.Driver is not found` | api-server 的 libs 中没有 MySQL JDBC 驱动，把 `mysql-connector-j` 放到 `api-server/libs` 后重启 |
 | 同步链路刷新报 `Public Key Retrieval is not allowed` | MySQL 8 的认证方式要求，在对应连接的“JDBC 参数”中填写 `allowPublicKeyRetrieval=true&useSSL=false`（或启用 SSL） |
 | 同步链路中显示“正则未展开”，原因是 `password is a parameter` | 任务没有使用已注册的连接，密码是任务参数，无法连接。在安全中心 → SeaTunnel配置 中注册该地址的连接后再刷新 |

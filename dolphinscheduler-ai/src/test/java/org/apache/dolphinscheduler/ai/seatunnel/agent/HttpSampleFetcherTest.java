@@ -81,6 +81,13 @@ public class HttpSampleFetcherTest {
             exchange.sendResponseHeaders(302, -1);
             exchange.close();
         });
+        // The same server with another host name
+        server.createContext("/hop", exchange -> {
+            exchange.getResponseHeaders().add("Location",
+                    "http://localhost:" + server.getAddress().getPort() + "/orders");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
         server.start();
         base = "http://127.0.0.1:" + server.getAddress().getPort();
     }
@@ -220,10 +227,6 @@ public class HttpSampleFetcherTest {
     public void testDeniedTargets() {
         HttpSampleFetcher fetcher = fetcher();
         ToolContext context = context(new CredentialRedactor());
-        // Not given by the user
-        ObjectNode other = mapper.createObjectNode();
-        other.put("url", "http://example.com/api");
-        Assertions.assertTrue(fetcher.fetch(other, context).contains("is not given by the user"));
         // Redirect to the cloud metadata service
         Assertions.assertTrue(fetcher.fetch(arguments("/redirect"), context).startsWith("Not called"));
         // Loopback and link-local are denied by default even if the user gave them
@@ -235,6 +238,46 @@ public class HttpSampleFetcherTest {
         ObjectNode delete = (ObjectNode) arguments("/orders");
         delete.put("method", "DELETE");
         Assertions.assertTrue(fetcher.fetch(delete, context).contains("only GET and POST"));
+    }
+
+    @Test
+    public void testHostsNotGivenByTheUser() {
+        CredentialRedactor redactor = new CredentialRedactor();
+        String placeholder = redactor.redactText("token is Abc.Secret-1").substring("token is ".length());
+        // The user wrote another address only, a new context per call (at most 3 calls per request)
+        java.util.function.Supplier<ToolContext> other =
+                () -> new ToolContext(redactor, HttpSampleFetcher.allowedHosts("https://other.example.com/x"));
+        // Without credential any address which is not denied can be called, e.g. a public API the LLM knows
+        Assertions.assertTrue(fetcher().fetch(arguments("/orders"), other.get()).startsWith("HTTP 200"));
+        Assertions.assertTrue(fetcher().fetch(arguments("/hop"), other.get()).startsWith("HTTP 200"));
+        // A credential is only sent to the addresses of the user
+        ObjectNode withToken = (ObjectNode) arguments("/orders");
+        withToken.putObject("headers").put("Authorization", "Bearer " + placeholder);
+        receivedAuthorization.clear();
+        String refused = fetcher().fetch(withToken, other.get());
+        Assertions.assertTrue(refused.startsWith("Not called") && refused.contains("contains a credential")
+                && refused.contains("no allow list"), refused);
+        Assertions.assertTrue(receivedAuthorization.isEmpty());
+        ObjectNode queryToken = (ObjectNode) arguments("/orders");
+        queryToken.putObject("params").put("key", placeholder);
+        Assertions.assertTrue(fetcher().fetch(queryToken, other.get()).contains("contains a credential"));
+        // ... and not to another host by a redirect
+        ObjectNode hop = (ObjectNode) arguments("/hop");
+        hop.putObject("headers").put("Authorization", "Bearer " + placeholder);
+        Assertions.assertTrue(fetcher().fetch(hop, context(redactor)).contains("contains a credential"));
+        Assertions.assertTrue(fetcher().fetch(withToken, context(redactor)).startsWith("HTTP 200"));
+        Assertions.assertEquals("Bearer Abc.Secret-1", receivedAuthorization.get("orders"));
+
+        // The connection browser and the strict mode only call the given hosts
+        ToolContext connection = new ToolContext(new CredentialRedactor(),
+                HttpSampleFetcher.allowedHosts("https://other.example.com")).onlyAllowedHosts();
+        Assertions.assertTrue(
+                fetcher().fetch(arguments("/orders"), connection).contains("not the host of the connection"));
+        HttpSampleFetcher strict = new HttpSampleFetcher(Duration.ofSeconds(1), 1024 * 1024, 3, List.of(), true, true);
+        Assertions.assertTrue(strict.fetch(arguments("/orders"), new ToolContext(new CredentialRedactor(), Set.of()))
+                .contains("only-user-hosts"));
+        Assertions.assertTrue(
+                strict.fetch(arguments("/orders"), context(new CredentialRedactor())).startsWith("HTTP 200"));
     }
 
     @Test
@@ -263,6 +306,13 @@ public class HttpSampleFetcherTest {
         Assertions.assertEquals(Set.of("api.example.com:443", "10.0.0.5:8080", "[::1]:80"),
                 HttpSampleFetcher.allowedHosts("调用 https://API.example.com/v1/orders?x=1，以及 "
                         + "http://user:pw@10.0.0.5:8080/a. 还有 http://[::1]/x"));
+        // Right after a Chinese character, full-width and without scheme
+        Assertions.assertEquals(Set.of("api.open-meteo.com:443"), HttpSampleFetcher.allowedHosts(
+                "把我将https://api.open-meteo.com/v1/forecast的北京天气的数据接入至tacnode中"));
+        Assertions.assertEquals(Set.of("h.example.com:8443"), HttpSampleFetcher.allowedHosts(
+                "地址：ｈｔｔｐｓ：／／h.example.com：8443/v1"));
+        Assertions.assertEquals(Set.of("api.open-meteo.com:80", "api.open-meteo.com:443"),
+                HttpSampleFetcher.allowedHosts("接口api.open-meteo.com/v1/forecast北京天气"));
         Assertions.assertEquals("GET https://api.example.com/v1/orders",
                 HttpSampleFetcher.describeTarget("{\"url\":\"https://u:p@api.example.com/v1/orders?token=1\"}"));
         Assertions.assertEquals("POST http://h/a",

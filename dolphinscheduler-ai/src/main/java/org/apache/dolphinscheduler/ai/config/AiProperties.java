@@ -261,6 +261,12 @@ public class AiProperties {
          */
         private List<String> deniedHosts = new ArrayList<>();
 
+        /**
+         * Only call the hosts the user wrote in the conversation or the script. By default any host which is not
+         * denied can be called, and only the requests with a credential are restricted to the hosts of the user.
+         */
+        private boolean onlyUserHosts = false;
+
         public boolean isEnabled() {
             return enabled;
         }
@@ -299,6 +305,14 @@ public class AiProperties {
 
         public void setDeniedHosts(List<String> deniedHosts) {
             this.deniedHosts = deniedHosts;
+        }
+
+        public boolean isOnlyUserHosts() {
+            return onlyUserHosts;
+        }
+
+        public void setOnlyUserHosts(boolean onlyUserHosts) {
+            this.onlyUserHosts = onlyUserHosts;
         }
     }
 

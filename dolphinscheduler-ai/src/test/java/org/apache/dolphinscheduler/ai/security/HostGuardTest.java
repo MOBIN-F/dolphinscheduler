@@ -32,6 +32,9 @@ public class HostGuardTest {
                 + "同步到 public.orders_sink");
         Assertions.assertTrue(hosts.containsAll(List.of("kafka-1.us-east-1.example.com", "broker2",
                 "10.0.0.5", "api.example.com")), hosts.toString());
+        // An address right after a Chinese character, as in a connection described in the conversation
+        Assertions.assertTrue(HostGuard.hostNames("连接将ws://10.1.2.3:8080/feed的数据和将wss://feed.example.com/x")
+                .containsAll(List.of("10.1.2.3", "feed.example.com")));
         // A table name with an underscore is not a host
         Assertions.assertFalse(hosts.stream().anyMatch(host -> host.startsWith("public.orders")), hosts.toString());
     }

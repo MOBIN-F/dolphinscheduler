@@ -20,12 +20,9 @@ package org.apache.dolphinscheduler.ai.security;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Decides which addresses the api server may connect to on behalf of the LLM, e.g. a Kafka cluster or a database
@@ -39,14 +36,6 @@ public class HostGuard {
      * The IPv6 address of the EC2 metadata service, a unique local address.
      */
     private static final List<String> BUILT_IN_DENIED_HOSTS = List.of("fd00:ec2::254");
-
-    private static final Pattern URL_HOST = Pattern.compile("(?i)\\b[a-z][a-z0-9+.-]*://(?:[^/\\s@]*@)?"
-            + "(\\[[0-9a-f:.]+]|[a-z0-9.-]+)");
-    private static final Pattern HOST_PORT = Pattern.compile("(?i)(?<![\\w.-])([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)"
-            + ":\\d{2,5}(?![\\w.])");
-    private static final Pattern DOMAIN = Pattern.compile("(?i)(?<![\\w.@-])((?:[a-z0-9-]+\\.)+[a-z][a-z0-9-]*)"
-            + "(?![\\w.-])");
-    private static final Pattern IPV4 = Pattern.compile("(?<![\\d.])(\\d{1,3}(?:\\.\\d{1,3}){3})(?![\\d.])");
 
     private final List<String> deniedHosts;
     private final boolean allowLoopback;
@@ -64,23 +53,10 @@ public class HostGuard {
     }
 
     /**
-     * @return the host names the user wrote in the texts, lower case: in URLs (including jdbc:...), host:port, IP
-     *         addresses and domain names
+     * @return the host names the user wrote in the texts, lower case, see {@link UserAddresses}
      */
     public static Set<String> hostNames(String... texts) {
-        Set<String> hosts = new LinkedHashSet<>();
-        for (String text : texts) {
-            if (text == null) {
-                continue;
-            }
-            for (Pattern pattern : List.of(URL_HOST, HOST_PORT, DOMAIN, IPV4)) {
-                Matcher matcher = pattern.matcher(text);
-                while (matcher.find()) {
-                    hosts.add(matcher.group(1).replaceAll("^\\[|]$", "").toLowerCase(Locale.ROOT));
-                }
-            }
-        }
-        return hosts;
+        return UserAddresses.hostNames(texts);
     }
 
     /**
@@ -93,8 +69,10 @@ public class HostGuard {
             return "the host is empty";
         }
         if (!allowedHosts.contains(name)) {
-            return "the host " + name + " is not given by the user, only the addresses the user wrote in the "
-                    + "conversation or in the script can be connected to";
+            return "the host " + name + " is not given by the user: a connection described in the conversation "
+                    + "may only use the addresses the user wrote in the conversation or in the script (there is no "
+                    + "allow list to configure), ask the user to write the address, or to register the connection "
+                    + "in 安全中心 → SeaTunnel配置";
         }
         return checkAddress(name);
     }

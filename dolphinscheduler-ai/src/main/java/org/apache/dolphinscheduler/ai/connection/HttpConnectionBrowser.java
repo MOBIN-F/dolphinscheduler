@@ -133,7 +133,7 @@ public class HttpConnectionBrowser implements ConnectionBrowser {
         Call call = new Call();
         // Only the host of the connection can be called
         ToolContext context = new ToolContext(new CredentialRedactor(), HttpSampleFetcher.allowedHosts(base),
-                sample -> call.sample = sample);
+                sample -> call.sample = sample).onlyAllowedHosts();
         call.result = fetcher.fetch(arguments, context);
         return call;
     }

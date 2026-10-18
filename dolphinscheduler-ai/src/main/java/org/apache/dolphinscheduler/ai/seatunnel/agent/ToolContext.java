@@ -47,11 +47,12 @@ public class ToolContext {
     private Long taskCode;
     private final List<ConnectionSelection> usedConnections = new ArrayList<>();
     private StepReport stepReport;
+    private boolean onlyAllowedHosts;
 
     /**
      * @param redactor     the redactor of the request, restores the credentials in the tool arguments
-     * @param allowedHosts {@code host:port} the user gave in the conversation or the script, the only hosts the
-     *                     HTTP tool may call
+     * @param allowedHosts {@code host:port} the user gave in the conversation or the script, or of the selected
+     *                     connections: the only hosts the HTTP tool sends the credentials to
      */
     public ToolContext(CredentialRedactor redactor, Set<String> allowedHosts) {
         this(redactor, allowedHosts, sample -> {
@@ -112,6 +113,33 @@ public class ToolContext {
 
     public Set<String> allowedHosts() {
         return allowedHosts;
+    }
+
+    /**
+     * Only the allowed hosts can be called, e.g. by the browser of a registered HTTP connection which sends its
+     * credentials in every request.
+     */
+    public ToolContext onlyAllowedHosts() {
+        this.onlyAllowedHosts = true;
+        return this;
+    }
+
+    public boolean isOnlyAllowedHosts() {
+        return onlyAllowedHosts;
+    }
+
+    /**
+     * @return whether the text contains a credential: a placeholder of a redacted value or a reference to a secret of
+     *         a selected connection, which are resolved before the request is sent
+     */
+    boolean hasCredential(String text) {
+        if (text == null) {
+            return false;
+        }
+        if (text.contains("${_CRED_")) {
+            return true;
+        }
+        return references.keySet().stream().anyMatch(text::contains);
     }
 
     void onHttpResponse(HttpResponseSample sample) {

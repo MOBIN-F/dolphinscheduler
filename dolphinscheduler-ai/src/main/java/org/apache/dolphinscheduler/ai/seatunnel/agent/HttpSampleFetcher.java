@@ -21,6 +21,7 @@ import org.apache.dolphinscheduler.ai.config.AiProperties;
 import org.apache.dolphinscheduler.ai.security.CredentialRedactor;
 import org.apache.dolphinscheduler.ai.security.HostGuard;
 import org.apache.dolphinscheduler.ai.security.SensitiveData;
+import org.apache.dolphinscheduler.ai.security.UserAddresses;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -52,13 +53,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * Calls an HTTP API the user gave, so that the LLM knows the fields of the response when it writes the schema of the
  * Http source. Only the inferred fields with truncated sample values are returned, not the response.
  *
- * <p>The api-server is usually in the internal network, so only the hosts the user wrote in the conversation or the
- * script are called, and the loopback, link-local (e.g. the cloud metadata service), any-local and multicast
- * addresses are always denied. Private addresses are allowed, the APIs are usually internal.
+ * <p>Any API can be called, e.g. a public API the LLM knows: the loopback, link-local (e.g. the cloud metadata
+ * service), any-local and multicast addresses and the configured denied hosts are always denied, private addresses
+ * are allowed (the APIs are usually internal). A request with a credential (a redacted value or a secret of a
+ * selected connection) is only sent to the hosts the user wrote in the conversation or the script and to the
+ * selected connections, so that a prompt injection can not send the credentials elsewhere. With
+ * {@code only-user-hosts} every request is restricted so.
  */
 public class HttpSampleFetcher {
 
-    private static final Pattern URL = Pattern.compile("(?i)\\bhttps?://(\\[[0-9a-f:.]+])?[^\\s\"'`<>()\\[\\]{}，。；、]*");
     private static final Pattern PARAMETER = Pattern.compile("\\$\\{([^}]*)}");
     private static final Set<String> RESTRICTED_HEADERS =
             Set.of("connection", "content-length", "expect", "host", "upgrade");
@@ -81,11 +84,12 @@ public class HttpSampleFetcher {
     private final int maxResponseBytes;
     private final int maxCallsPerRequest;
     private final HostGuard hostGuard;
+    private final boolean onlyUserHosts;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public HttpSampleFetcher(AiProperties.HttpSample properties) {
         this(properties.getTimeout(), properties.getMaxResponseBytes(), properties.getMaxCallsPerRequest(),
-                properties.getDeniedHosts(), false);
+                properties.getDeniedHosts(), false, properties.isOnlyUserHosts());
     }
 
     /**
@@ -93,6 +97,15 @@ public class HttpSampleFetcher {
      */
     HttpSampleFetcher(Duration timeout, int maxResponseBytes, int maxCallsPerRequest, List<String> deniedHosts,
                       boolean allowLoopback) {
+        this(timeout, maxResponseBytes, maxCallsPerRequest, deniedHosts, allowLoopback, false);
+    }
+
+    /**
+     * @param onlyUserHosts only call the hosts the user wrote, even without credential
+     */
+    HttpSampleFetcher(Duration timeout, int maxResponseBytes, int maxCallsPerRequest, List<String> deniedHosts,
+                      boolean allowLoopback, boolean onlyUserHosts) {
+        this.onlyUserHosts = onlyUserHosts;
         this.timeout = timeout;
         this.maxResponseBytes = maxResponseBytes;
         this.maxCallsPerRequest = maxCallsPerRequest;
@@ -104,23 +117,11 @@ public class HttpSampleFetcher {
     }
 
     /**
-     * @return {@code host:port} of the http / https URLs in the texts
+     * @return {@code host:port} of the addresses in the texts the HTTP tool may send credentials to, see
+     *         {@link UserAddresses#httpKeys}
      */
     public static Set<String> allowedHosts(String... texts) {
-        Set<String> hosts = new LinkedHashSet<>();
-        for (String text : texts) {
-            if (text == null) {
-                continue;
-            }
-            Matcher matcher = URL.matcher(text);
-            while (matcher.find()) {
-                String hostKey = hostKey(matcher.group().replaceAll("[.,;:!?]+$", ""));
-                if (hostKey != null) {
-                    hosts.add(hostKey);
-                }
-            }
-        }
-        return hosts;
+        return UserAddresses.httpKeys(texts);
     }
 
     /**
@@ -173,8 +174,13 @@ public class HttpSampleFetcher {
             return "Not called: the request contains the undefined parameters " + undefined + ". Ask the user for "
                     + "their values, or use sample values (e.g. a date) in the arguments of this call.";
         }
+        // Checked before the placeholders are resolved
+        boolean credential = context.hasCredential(arguments.toString());
         try {
-            String result = context.hide(send(method, buildUri(url, params), headers, body, context));
+            String result = context.hide(send(method, buildUri(url, params), headers, body, context,
+                    credential ? Restriction.CREDENTIAL
+                            : context.isOnlyAllowedHosts() ? Restriction.CONNECTION
+                                    : onlyUserHosts ? Restriction.USER_HOSTS : Restriction.NONE));
             context.report(report(result));
             return result;
         } catch (IllegalArgumentException e) {
@@ -182,14 +188,28 @@ public class HttpSampleFetcher {
         }
     }
 
+    /**
+     * Which hosts a request may be sent to.
+     */
+    enum Restriction {
+        /** Any host which is not denied */
+        NONE,
+        /** The hosts the user wrote, the request contains a credential */
+        CREDENTIAL,
+        /** The host of the connection, which sends its credentials */
+        CONNECTION,
+        /** The hosts the user wrote, configured by only-user-hosts */
+        USER_HOSTS
+    }
+
     private String send(String method, URI uri, Map<String, String> headers, String body,
-                        ToolContext context) {
+                        ToolContext context, Restriction restriction) {
         String currentMethod = method;
         String currentBody = body;
         URI current = uri;
         Set<String> allowedHosts = new LinkedHashSet<>(context.allowedHosts());
         for (int redirect = 0; redirect <= MAX_REDIRECTS; redirect++) {
-            String denied = checkTarget(current, allowedHosts);
+            String denied = checkTarget(current, allowedHosts, restriction);
             if (denied != null) {
                 return "Not called: " + denied;
             }
@@ -279,6 +299,10 @@ public class HttpSampleFetcher {
      * @return why the URI must not be called, or null if allowed
      */
     String checkTarget(URI uri, Set<String> allowedHosts) {
+        return checkTarget(uri, allowedHosts, Restriction.USER_HOSTS);
+    }
+
+    String checkTarget(URI uri, Set<String> allowedHosts, Restriction restriction) {
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
         if (!scheme.equals("http") && !scheme.equals("https")) {
             return "only http and https URLs are supported.";
@@ -287,9 +311,23 @@ public class HttpSampleFetcher {
         if (hostKey == null) {
             return "the URL has no host.";
         }
-        if (!allowedHosts.contains(hostKey)) {
-            return "the host " + hostKey + " is not given by the user. Only the addresses the user wrote in the "
-                    + "conversation or in the script can be called, ask the user for the full URL of the API.";
+        if (restriction != Restriction.NONE && !allowedHosts.contains(hostKey)) {
+            switch (restriction) {
+                case CREDENTIAL:
+                    return "the request contains a credential (a ${_CRED_N_} placeholder or a secret of a selected "
+                            + "connection), and " + hostKey + " is neither an address the user wrote in the "
+                            + "conversation or the script nor a selected connection: credentials are only sent to "
+                            + "those addresses. Call it without the credential if the API is public, otherwise ask "
+                            + "the user to write the full URL in a message or to register the API in 安全中心 → "
+                            + "SeaTunnel配置. There is no allow list to configure.";
+                case CONNECTION:
+                    return hostKey + " is not the host of the connection, its credentials are only sent to its own "
+                            + "host.";
+                default:
+                    return hostKey + " is not an address the user wrote in the conversation or the script, the "
+                            + "administrator only allows those addresses (ai.http-sample.only-user-hosts): ask the "
+                            + "user to write the full URL in a message.";
+            }
         }
         String denied = hostGuard.checkAddress(hostName(hostKey));
         return denied == null ? null : denied + ".";
