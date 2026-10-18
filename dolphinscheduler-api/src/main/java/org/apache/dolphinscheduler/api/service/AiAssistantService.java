@@ -19,6 +19,8 @@ package org.apache.dolphinscheduler.api.service;
 
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationRequest;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationVO;
+import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestRequest;
+import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestionVO;
 import org.apache.dolphinscheduler.api.dto.ai.SeatunnelAiChatRequest;
 import org.apache.dolphinscheduler.dao.entity.User;
 
@@ -56,4 +58,9 @@ public interface AiAssistantService {
      * Delete the conversation of a task.
      */
     void deleteConversation(User loginUser, long projectCode, long taskCode, String assistant);
+
+    /**
+     * Turn the description of a schedule into the cron expression, the start and end times and the timezone.
+     */
+    ScheduleSuggestionVO suggestSchedule(User loginUser, ScheduleSuggestRequest request);
 }

@@ -22,6 +22,7 @@ import org.apache.dolphinscheduler.ai.connection.KafkaConnectionBrowser;
 import org.apache.dolphinscheduler.ai.connection.WebSocketConnectionBrowser;
 import org.apache.dolphinscheduler.ai.llm.BedrockChatModels;
 import org.apache.dolphinscheduler.ai.llm.TokenUsageLogger;
+import org.apache.dolphinscheduler.ai.schedule.ScheduleAssistant;
 import org.apache.dolphinscheduler.ai.seatunnel.agent.HttpSampleFetcher;
 import org.apache.dolphinscheduler.ai.seatunnel.agent.SeatunnelConfigAgent;
 import org.apache.dolphinscheduler.ai.seatunnel.metadata.ConnectorMetadataRepository;
@@ -87,6 +88,12 @@ public class AiConfiguration {
     @ConditionalOnProperty(prefix = "ai", name = "enabled", havingValue = "true")
     public HttpConnectionBrowser httpConnectionBrowser(HttpSampleFetcher httpSampleFetcher) {
         return new HttpConnectionBrowser(httpSampleFetcher);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "ai", name = "enabled", havingValue = "true")
+    public ScheduleAssistant scheduleAssistant(BedrockChatModels models) {
+        return new ScheduleAssistant(models.fastModel());
     }
 
     @Bean

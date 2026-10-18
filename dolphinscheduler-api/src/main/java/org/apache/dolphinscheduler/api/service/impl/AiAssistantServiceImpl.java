@@ -21,6 +21,7 @@ import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationCon
 import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.WORKFLOW_UPDATE;
 
 import org.apache.dolphinscheduler.ai.config.AiProperties;
+import org.apache.dolphinscheduler.ai.schedule.ScheduleAssistant;
 import org.apache.dolphinscheduler.ai.seatunnel.agent.AgentEventListener;
 import org.apache.dolphinscheduler.ai.seatunnel.agent.AgentStep;
 import org.apache.dolphinscheduler.ai.seatunnel.agent.DataSample;
@@ -36,6 +37,8 @@ import org.apache.dolphinscheduler.api.dto.ai.AiConversationMessage;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationRequest;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationStep;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationVO;
+import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestRequest;
+import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestionVO;
 import org.apache.dolphinscheduler.api.dto.ai.SeatunnelAiChatRequest;
 import org.apache.dolphinscheduler.api.dto.seatunnel.ConnectionContextRequest;
 import org.apache.dolphinscheduler.api.dto.seatunnel.ConnectionSelectionRequest;
@@ -44,16 +47,25 @@ import org.apache.dolphinscheduler.api.exceptions.ServiceException;
 import org.apache.dolphinscheduler.api.service.AiAssistantService;
 import org.apache.dolphinscheduler.api.service.ProjectService;
 import org.apache.dolphinscheduler.api.service.seatunnel.SeatunnelConnectionService;
+import org.apache.dolphinscheduler.common.constants.Constants;
 import org.apache.dolphinscheduler.common.utils.JSONUtils;
 import org.apache.dolphinscheduler.dao.entity.AiConversation;
 import org.apache.dolphinscheduler.dao.entity.User;
 import org.apache.dolphinscheduler.dao.repository.AiConversationDao;
 import org.apache.dolphinscheduler.dao.repository.UserDao;
+import org.apache.dolphinscheduler.service.cron.CronUtils;
+import org.apache.dolphinscheduler.service.exceptions.CronParseException;
 
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.DateTimeException;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Deque;
@@ -70,12 +82,14 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
 import javax.annotation.PreDestroy;
 
 import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -98,6 +112,8 @@ public class AiAssistantServiceImpl implements AiAssistantService {
     private static final int MAX_CONVERSATION_BYTES = 1024 * 1024;
     private static final int MAX_CONTEXT_BYTES = 256 * 1024;
     private static final int MAX_SAVED_STEPS = 60;
+    private static final int MAX_SCHEDULE_TEXT = 500;
+    private static final DateTimeFormatter SCHEDULE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final AiProperties aiProperties;
     private final ObjectProvider<SeatunnelConfigAgent> seatunnelAgent;
@@ -106,6 +122,7 @@ public class AiAssistantServiceImpl implements AiAssistantService {
     private final AiConversationDao aiConversationDao;
     private final UserDao userDao;
     private final SeatunnelConnectionService connectionService;
+    private final ObjectProvider<ScheduleAssistant> scheduleAssistant;
 
     /**
      * Each request runs several LLM calls and a validation process, so the concurrency is bounded.
@@ -123,7 +140,8 @@ public class AiAssistantServiceImpl implements AiAssistantService {
     public AiAssistantServiceImpl(AiProperties aiProperties, ObjectProvider<SeatunnelConfigAgent> seatunnelAgent,
                                   ObjectProvider<SeatunnelEngineChecker> engineChecker,
                                   ProjectService projectService, AiConversationDao aiConversationDao,
-                                  UserDao userDao, SeatunnelConnectionService connectionService) {
+                                  UserDao userDao, SeatunnelConnectionService connectionService,
+                                  ObjectProvider<ScheduleAssistant> scheduleAssistant) {
         this.aiProperties = aiProperties;
         this.seatunnelAgent = seatunnelAgent;
         this.engineChecker = engineChecker;
@@ -131,6 +149,7 @@ public class AiAssistantServiceImpl implements AiAssistantService {
         this.aiConversationDao = aiConversationDao;
         this.userDao = userDao;
         this.connectionService = connectionService;
+        this.scheduleAssistant = scheduleAssistant;
     }
 
     @Override
@@ -359,6 +378,144 @@ public class AiAssistantServiceImpl implements AiAssistantService {
             }
         });
         return result;
+    }
+
+    @Override
+    public ScheduleSuggestionVO suggestSchedule(User loginUser, ScheduleSuggestRequest request) {
+        ScheduleAssistant assistant = scheduleAssistant.getIfAvailable();
+        if (!aiProperties.isEnabled() || assistant == null) {
+            throw new ServiceException(Status.AI_ASSISTANT_NOT_ENABLED);
+        }
+        String text = request.getText() == null ? "" : request.getText().trim();
+        if (text.isEmpty()) {
+            throw new ServiceException(Status.AI_ASSISTANT_INPUT_EMPTY);
+        }
+        if (text.length() > MAX_SCHEDULE_TEXT) {
+            text = text.substring(0, MAX_SCHEDULE_TEXT);
+        }
+        acquire(loginUser);
+        ZoneId zone = zone(request.getTimezoneId()).orElse(ZoneId.systemDefault());
+        ZonedDateTime now = ZonedDateTime.now(zone);
+        String language = LocaleContextHolder.getLocale().getLanguage().startsWith("zh") ? "zh" : "en";
+        ScheduleAssistant.Request assistantRequest = new ScheduleAssistant.Request(text, zone.getId(),
+                request.getCrontab(), request.getStartTime(), request.getEndTime(), language, now);
+        ScheduleAssistant.Suggestion suggestion;
+        try {
+            suggestion = assistant.suggest(assistantRequest, value -> scheduleError(value, request, zone));
+        } catch (IllegalStateException e) {
+            throw new ServiceException(Status.AI_SCHEDULE_FAILED, e.getMessage());
+        } catch (RuntimeException e) {
+            log.warn("The AI assistant failed to suggest a schedule", e);
+            throw new ServiceException(Status.AI_SCHEDULE_FAILED, e.getMessage() == null
+                    ? e.getClass().getSimpleName()
+                    : e.getMessage());
+        }
+        ScheduleSuggestionVO vo = new ScheduleSuggestionVO();
+        vo.setQuestion(suggestion.question());
+        vo.setDescription(suggestion.description());
+        if (suggestion.question() != null) {
+            return vo;
+        }
+        vo.setCrontab(sevenFields(suggestion.crontab()));
+        vo.setStartTime(suggestion.startTime());
+        vo.setEndTime(suggestion.endTime());
+        vo.setTimezoneId(suggestion.timezoneId());
+        ZoneId scheduleZone = zone(suggestion.timezoneId()).orElse(zone);
+        try {
+            vo.setNextTimes(nextTimes(vo.getCrontab(), effectiveStart(suggestion, request, scheduleZone),
+                    effectiveEnd(suggestion, request, scheduleZone), scheduleZone));
+        } catch (CronParseException e) {
+            throw new ServiceException(Status.AI_SCHEDULE_FAILED, e.getMessage());
+        }
+        return vo;
+    }
+
+    /**
+     * @return why the suggestion can not be used, null when it can
+     */
+    private static String scheduleError(ScheduleAssistant.Suggestion suggestion, ScheduleSuggestRequest request,
+                                        ZoneId zone) {
+        String crontab = sevenFields(suggestion.crontab());
+        if (!CronUtils.isValidExpression(crontab)) {
+            return "crontab `" + suggestion.crontab() + "` is not a valid Quartz expression with 7 fields";
+        }
+        if (suggestion.timezoneId() != null && !zone(suggestion.timezoneId()).isPresent()) {
+            return "timezoneId `" + suggestion.timezoneId() + "` is not an IANA timezone id";
+        }
+        ZoneId scheduleZone = zone(suggestion.timezoneId()).orElse(zone);
+        for (String time : new String[]{suggestion.startTime(), suggestion.endTime()}) {
+            if (time != null && !parseTime(time, scheduleZone).isPresent()) {
+                return "`" + time + "` is not a time yyyy-MM-dd HH:mm:ss";
+            }
+        }
+        ZonedDateTime start = effectiveStart(suggestion, request, scheduleZone);
+        ZonedDateTime end = effectiveEnd(suggestion, request, scheduleZone);
+        if (!start.isBefore(end)) {
+            return "the start time must be before the end time";
+        }
+        try {
+            if (nextTimes(crontab, start, end, scheduleZone).isEmpty()) {
+                return "the schedule never runs between the start time and the end time";
+            }
+        } catch (CronParseException e) {
+            return "crontab `" + suggestion.crontab() + "` can not be parsed: " + e.getMessage();
+        }
+        return null;
+    }
+
+    /**
+     * The year field is optional in Quartz, the form uses 7 fields.
+     */
+    private static String sevenFields(String crontab) {
+        String value = crontab == null ? "" : crontab.trim().replaceAll("\\s+", " ");
+        return value.split(" ").length == 6 ? value + " *" : value;
+    }
+
+    private static ZonedDateTime effectiveStart(ScheduleAssistant.Suggestion suggestion,
+                                                ScheduleSuggestRequest request, ZoneId zone) {
+        String start = suggestion.startTime() != null ? suggestion.startTime() : request.getStartTime();
+        return parseTime(start, zone).orElse(ZonedDateTime.now(zone));
+    }
+
+    private static ZonedDateTime effectiveEnd(ScheduleAssistant.Suggestion suggestion, ScheduleSuggestRequest request,
+                                              ZoneId zone) {
+        String end = suggestion.endTime() != null ? suggestion.endTime() : request.getEndTime();
+        return parseTime(end, zone).orElse(ZonedDateTime.now(zone).plusYears(100));
+    }
+
+    /**
+     * As the preview of the schedules: from now or the start time, at most until the end time.
+     */
+    private static List<String> nextTimes(String crontab, ZonedDateTime start, ZonedDateTime end,
+                                          ZoneId zone) throws CronParseException {
+        ZonedDateTime now = ZonedDateTime.now(zone);
+        ZonedDateTime from = now.isAfter(start) ? now : start;
+        return CronUtils.getSelfFireDateList(from, end, CronUtils.parse2Cron(crontab),
+                Constants.PREVIEW_SCHEDULE_EXECUTE_COUNT).stream()
+                .map(time -> time.format(SCHEDULE_TIME))
+                .collect(Collectors.toList());
+    }
+
+    private static Optional<ZonedDateTime> parseTime(String time, ZoneId zone) {
+        if (time == null || time.trim().isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(LocalDateTime.parse(time.trim(), SCHEDULE_TIME).atZone(zone));
+        } catch (DateTimeParseException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static Optional<ZoneId> zone(String timezoneId) {
+        if (timezoneId == null || timezoneId.trim().isEmpty()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(ZoneId.of(timezoneId.trim()));
+        } catch (DateTimeException e) {
+            return Optional.empty();
+        }
     }
 
     /**

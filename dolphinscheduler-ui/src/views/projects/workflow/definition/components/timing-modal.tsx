@@ -51,6 +51,9 @@ import { Router, useRouter } from 'vue-router'
 import { ArrowDownOutlined, ArrowUpOutlined } from '@vicons/antd'
 import { timezoneList } from '@/common/timezone'
 import Crontab from '@/components/crontab'
+import { useAiStatus } from '@/components/ai-assistant/use-ai-status'
+import AiSchedule from './ai-schedule'
+import type { TimingForm } from './ai-schedule'
 import { queryProjectPreferenceByProjectCode } from '@/service/modules/projects-preference'
 
 const props = {
@@ -188,6 +191,13 @@ export default defineComponent({
       getPreviewSchedule()
     }
 
+    // Set the schedule by describing it, when the AI assistant is enabled
+    const aiStatus = useAiStatus()
+    const applyAiSchedule = (fields: Partial<TimingForm>) => {
+      Object.assign(timingState.timingForm, fields)
+      handlePreview()
+    }
+
     const initEnvironment = () => {
       timingState.timingForm.environmentCode = null
       variables.environmentList.forEach((item) => {
@@ -318,6 +328,8 @@ export default defineComponent({
       renderLabel,
       updateWorkerGroup,
       handlePreview,
+      aiStatus,
+      applyAiSchedule,
       ...toRefs(variables),
       ...toRefs(timingState),
       ...toRefs(props),
@@ -342,6 +354,17 @@ export default defineComponent({
           rules={this.rules}
           disabled={this.$props.state === 'ONLINE'}
         >
+          {this.aiStatus?.enabled && this.$props.state !== 'ONLINE' && (
+            <NFormItem
+              label={t('project.workflow.ai_schedule')}
+              showFeedback={false}
+            >
+              <AiSchedule
+                form={this.timingForm}
+                onApply={this.applyAiSchedule}
+              />
+            </NFormItem>
+          )}
           <NFormItem
             label={t('project.workflow.start_and_stop_time')}
             path='startEndTime'

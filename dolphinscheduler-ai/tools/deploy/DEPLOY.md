@@ -44,7 +44,7 @@
 | `rollback.sh` | 回滚脚本：从备份还原 libs、ui、application.yaml |
 | `api-server-libs/`、`master-server-libs/`、`worker-server-libs/` | 各服务的 jar |
 | `remove-from-api-server-libs.txt` | api-server 中要删除的 14 个旧版 AWS SDK jar |
-| `ui/dolphinscheduler-ui-3.4.2-ai.tar.gz` | 新前端（入口文件 `assets/index.cf75dd32.js`） |
+| `ui/dolphinscheduler-ui-3.4.2-ai.tar.gz` | 新前端（入口文件 `assets/index.d45e7ca1.js`） |
 | `application-ai.yaml` | `ai:` 配置片段 |
 | `ai_tables_mysql.sql` / `ai_tables_postgresql.sql` | 新建 3 张表（`CREATE TABLE IF NOT EXISTS`，不改已有表） |
 | `seatunnel_sync_tables_mysql.sql` / `seatunnel_sync_tables_postgresql.sql` | 新建同步链路的 2 张表（`CREATE TABLE IF NOT EXISTS`，可重复执行） |
@@ -195,6 +195,7 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | 10 | 源中心 → 同步链路总览 → 刷新全部 | 列出每个 SeaTunnel 任务读取的表 / Topic 和写入的表；正则（Kafka `pattern`、Jdbc `use_regex`、CDC 的 pattern）展开成具体的表或 Topic，每个一行 |
 | 10b | 安全中心 → SeaTunnel配置 → 新建 WebSocket 连接（例如地址 `wss://data-stream.binance.vision/ws`，订阅消息 `{"method":"SUBSCRIBE","params":["btcusdt@trade"],"id":1}`），点“测试连接”；再在 AI 助手中选择该连接和订阅 | 提示“连接成功”；选择栏显示推断出的字段和遮掩后的样例；AI 生成的 WebSocket source 带 `open_messages` 和 `schema` |
 | 11 | 按数据源类型、实例过滤后点“导出 CSV” | CSV 内容和页面一致，可用于迁移时核对受影响的表 |
+| 12 | 工作流定义 → 定时，在“AI 设置定时”中输入“每个工作日早上 9 点，北京时间，从下周一开始到年底”，点“生成” | 显示表达式 `0 0 9 ? * MON-FRI *`、起止时间、时区和未来 5 次执行时间；点“应用”后填入表单 |
 
 ## 七、回滚
 

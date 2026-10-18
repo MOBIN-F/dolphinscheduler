@@ -28,6 +28,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import org.apache.dolphinscheduler.ai.config.AiProperties;
+import org.apache.dolphinscheduler.ai.schedule.ScheduleAssistant;
 import org.apache.dolphinscheduler.ai.seatunnel.agent.SeatunnelConfigAgent;
 import org.apache.dolphinscheduler.ai.seatunnel.agent.SeatunnelProposal;
 import org.apache.dolphinscheduler.ai.seatunnel.validation.SeatunnelEngineChecker;
@@ -37,6 +38,8 @@ import org.apache.dolphinscheduler.api.dto.ai.AiConversationMessage;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationRequest;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationStep;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationVO;
+import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestRequest;
+import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestionVO;
 import org.apache.dolphinscheduler.api.dto.ai.SeatunnelAiChatRequest;
 import org.apache.dolphinscheduler.api.enums.Status;
 import org.apache.dolphinscheduler.api.service.impl.AiAssistantServiceImpl;
@@ -69,6 +72,7 @@ public class AiAssistantServiceTest {
     private final AiConversationDao conversationDao = mock(AiConversationDao.class);
     private final UserDao userDao = mock(UserDao.class);
     private final SeatunnelConnectionService connectionService = mock(SeatunnelConnectionService.class);
+    private final ScheduleAssistant scheduleAssistant = mock(ScheduleAssistant.class);
     private AiAssistantServiceImpl service;
     private final User user = new User();
 
@@ -80,8 +84,10 @@ public class AiAssistantServiceTest {
         ObjectProvider<SeatunnelEngineChecker> checkerProvider = mock(ObjectProvider.class);
         when(connectionService.resolve(any(), any(), any()))
                 .thenReturn(new SeatunnelConnectionService.ResolvedContext(new ArrayList<>(), new HashMap<>()));
+        ObjectProvider<ScheduleAssistant> scheduleProvider = mock(ObjectProvider.class);
+        when(scheduleProvider.getIfAvailable()).thenReturn(scheduleAssistant);
         service = new AiAssistantServiceImpl(properties, agentProvider, checkerProvider, projectService,
-                conversationDao, userDao, connectionService);
+                conversationDao, userDao, connectionService, scheduleProvider);
         user.setId(1);
         user.setUserName("admin");
     }
@@ -268,5 +274,65 @@ public class AiAssistantServiceTest {
 
     private static String text(SseEmitter.SseEventBuilder event) {
         return event.build().stream().map(data -> String.valueOf(data.getData())).collect(Collectors.joining());
+    }
+
+    private ScheduleSuggestRequest scheduleRequest(String text) {
+        ScheduleSuggestRequest request = new ScheduleSuggestRequest();
+        request.setText(text);
+        request.setTimezoneId("Asia/Shanghai");
+        request.setStartTime("2026-01-01 00:00:00");
+        request.setEndTime("2126-01-01 00:00:00");
+        return request;
+    }
+
+    @Test
+    public void testSuggestSchedule() {
+        assertThrowsServiceException(Status.AI_ASSISTANT_NOT_ENABLED,
+                () -> service.suggestSchedule(user, scheduleRequest("每天9点")));
+        properties.setEnabled(true);
+        assertThrowsServiceException(Status.AI_ASSISTANT_INPUT_EMPTY,
+                () -> service.suggestSchedule(user, scheduleRequest("  ")));
+
+        // A 6 fields expression gets the year, the execution times are computed in the timezone of the suggestion
+        when(scheduleAssistant.suggest(any(), any())).thenReturn(new ScheduleAssistant.Suggestion(
+                "0 0 9 ? * MON-FRI", null, null, "UTC", "每周一至周五 09:00 执行", null));
+        ScheduleSuggestionVO suggestion = service.suggestSchedule(user, scheduleRequest("工作日9点，UTC"));
+        Assertions.assertEquals("0 0 9 ? * MON-FRI *", suggestion.getCrontab());
+        Assertions.assertEquals("UTC", suggestion.getTimezoneId());
+        Assertions.assertNull(suggestion.getStartTime());
+        Assertions.assertEquals(5, suggestion.getNextTimes().size());
+        Assertions.assertTrue(suggestion.getNextTimes().stream().allMatch(time -> time.endsWith(" 09:00:00")),
+                suggestion.getNextTimes().toString());
+
+        ArgumentCaptor<ScheduleAssistant.Validator> validator =
+                ArgumentCaptor.forClass(ScheduleAssistant.Validator.class);
+        ArgumentCaptor<ScheduleAssistant.Request> request = ArgumentCaptor.forClass(ScheduleAssistant.Request.class);
+        verify(scheduleAssistant).suggest(request.capture(), validator.capture());
+        Assertions.assertEquals("Asia/Shanghai", request.getValue().timezoneId());
+        Assertions.assertEquals("工作日9点，UTC", request.getValue().text());
+        ScheduleAssistant.Validator check = validator.getValue();
+        Assertions.assertNull(check.validate(new ScheduleAssistant.Suggestion("0 0 2 * * ? *", null, null, null,
+                "", null)));
+        Assertions.assertTrue(check.validate(new ScheduleAssistant.Suggestion("0 2 * *", null, null, null, "", null))
+                .contains("not a valid Quartz expression"));
+        Assertions.assertTrue(check.validate(new ScheduleAssistant.Suggestion("0 0 2 * * ? *", null, null,
+                "Beijing", "", null)).contains("not an IANA timezone"));
+        Assertions.assertTrue(check.validate(new ScheduleAssistant.Suggestion("0 0 2 * * ? *", "2026-12-31",
+                null, null, "", null)).contains("is not a time"));
+        Assertions.assertTrue(check.validate(new ScheduleAssistant.Suggestion("0 0 2 * * ? *",
+                "2127-01-01 00:00:00", null, null, "", null)).contains("start time must be before"));
+        Assertions.assertTrue(check.validate(new ScheduleAssistant.Suggestion("0 0 2 * * ? 2020", null, null, null,
+                "", null)).contains("never runs"));
+
+        // A question is returned as it is
+        when(scheduleAssistant.suggest(any(), any())).thenReturn(new ScheduleAssistant.Suggestion(null, null, null,
+                null, null, "多久执行一次？"));
+        ScheduleSuggestionVO question = service.suggestSchedule(user, scheduleRequest("偶尔跑一下"));
+        Assertions.assertEquals("多久执行一次？", question.getQuestion());
+        Assertions.assertNull(question.getCrontab());
+
+        when(scheduleAssistant.suggest(any(), any())).thenThrow(new IllegalStateException("crontab is missing"));
+        assertThrowsServiceException(Status.AI_SCHEDULE_FAILED,
+                () -> service.suggestSchedule(user, scheduleRequest("每天")));
     }
 }

@@ -19,6 +19,8 @@ package org.apache.dolphinscheduler.api.controller;
 
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationRequest;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationVO;
+import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestRequest;
+import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestionVO;
 import org.apache.dolphinscheduler.api.dto.ai.SeatunnelAiChatRequest;
 import org.apache.dolphinscheduler.api.service.AiAssistantService;
 import org.apache.dolphinscheduler.api.utils.Result;
@@ -74,6 +76,17 @@ public class AiAssistantController extends BaseController {
     public SseEmitter seatunnelChat(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
                                     @RequestBody SeatunnelAiChatRequest request) {
         return aiAssistantService.seatunnelChat(loginUser, request);
+    }
+
+    /**
+     * Turn the description of a schedule into its settings, shown to the user before they are applied.
+     */
+    @Operation(summary = "aiSuggestSchedule", description = "AI_SUGGEST_SCHEDULE_NOTES")
+    @PostMapping(value = "/schedule", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.OK)
+    public Result<ScheduleSuggestionVO> suggestSchedule(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+                                                        @RequestBody ScheduleSuggestRequest request) {
+        return Result.success(aiAssistantService.suggestSchedule(loginUser, request));
     }
 
     @Operation(summary = "queryAiConversation", description = "QUERY_AI_CONVERSATION_NOTES")

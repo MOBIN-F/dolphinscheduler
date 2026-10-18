@@ -21,7 +21,9 @@ import type {
   AiConversationQuery,
   AiStatus,
   ConnectionContextReq,
-  SavedMessage
+  SavedMessage,
+  ScheduleSuggestReq,
+  ScheduleSuggestion
 } from './types'
 
 export function getAiStatus(): Promise<AiStatus> {
@@ -62,4 +64,19 @@ export function deleteAiConversation(
     method: 'delete',
     params
   }) as unknown as Promise<void>
+}
+
+/**
+ * Turn the description of a schedule into its settings, one call of the fast model
+ */
+export function suggestSchedule(
+  data: ScheduleSuggestReq
+): Promise<ScheduleSuggestion> {
+  return axios({
+    url: '/ai/schedule',
+    method: 'post',
+    headers: { 'Content-Type': 'application/json' },
+    data: JSON.stringify(data),
+    timeout: 60000
+  }) as unknown as Promise<ScheduleSuggestion>
 }

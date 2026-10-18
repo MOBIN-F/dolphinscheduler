@@ -89,3 +89,27 @@ export {
   ConnectionSelectionReq,
   ConnectionContextReq
 }
+
+/**
+ * The description of a schedule and the current settings of the form
+ */
+export interface ScheduleSuggestReq {
+  text: string
+  timezoneId?: string
+  crontab?: string
+  startTime?: string
+  endTime?: string
+}
+
+/**
+ * The settings understood by the AI, the fields not mentioned are null, or a question
+ */
+export interface ScheduleSuggestion {
+  crontab: string | null
+  startTime: string | null
+  endTime: string | null
+  timezoneId: string | null
+  description: string | null
+  question: string | null
+  nextTimes: string[]
+}

@@ -102,6 +102,16 @@ export default {
     success: 'Success',
     set_parameters_before_starting: 'Please set the parameters before starting',
     set_parameters_before_timing: 'Set parameters before timing',
+    ai_schedule: 'AI schedule',
+    ai_schedule_placeholder:
+      'Describe the schedule, e.g. every workday at 9:00 China time, from next Monday to the end of the year',
+    ai_schedule_generate: 'Generate',
+    ai_schedule_apply: 'Apply',
+    ai_schedule_discard: 'Cancel',
+    ai_schedule_replaces: 'replaces {value}',
+    ai_schedule_no_time: 'No execution between the start and end times',
+    ai_schedule_question_hint:
+      'Add the details to the description and generate again',
     start_and_stop_time: 'Start and stop time',
     next_five_execution_times: 'Next five execution times',
     execute_time: 'Execute time',

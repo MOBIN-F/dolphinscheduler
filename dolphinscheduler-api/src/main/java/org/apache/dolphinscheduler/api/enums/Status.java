@@ -595,6 +595,7 @@ public enum Status {
             "AI 助手请求过于频繁，请稍后再试"),
     AI_ASSISTANT_BUSY(1404003, "AI assistant is busy, please try again later", "AI 助手繁忙，请稍后再试"),
     AI_ASSISTANT_INPUT_EMPTY(1404004, "The message to the AI assistant is empty", "发送给 AI 助手的消息为空"),
+    AI_SCHEDULE_FAILED(1404005, "The AI assistant could not set the schedule: {0}", "AI 未能生成定时：{0}"),
 
     SEATUNNEL_CONNECTION_NOT_FOUND(1405001, "SeaTunnel connection {0} not found", "SeaTunnel 连接 {0} 不存在"),
     SEATUNNEL_CONNECTION_KEY_INVALID(1405002,
