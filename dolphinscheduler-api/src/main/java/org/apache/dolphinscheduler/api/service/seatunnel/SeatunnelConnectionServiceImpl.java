@@ -113,6 +113,7 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
             item.put("label", type.label());
             item.put("roles", type.roles());
             item.put("objectKind", type.objectKind());
+            item.put("autoCreateTable", type.autoCreateTable());
             item.put("fields", type.fields());
             types.add(item);
         }
@@ -526,6 +527,16 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
         String url = values.getOrDefault("url", "");
         if (type == ConnectionType.WEBSOCKET && !url.matches("(?i)wss?://[^/\\s]+.*")) {
             throw invalid("the url must start with ws:// or wss://");
+        }
+        if (type == ConnectionType.DATABRICKS) {
+            if (values.getOrDefault("host", "").matches("(?i)\\s*[a-z]+://.*|.*[/:;].*")) {
+                throw invalid("the host is only the host name, e.g. dbc-xxxx.cloud.databricks.com, without "
+                        + "https:// or a path");
+            }
+            if (!values.getOrDefault("http_path", "").trim().startsWith("/")
+                    || values.getOrDefault("http_path", "").contains(";")) {
+                throw invalid("the HTTP path starts with /, e.g. /sql/1.0/warehouses/abc123");
+            }
         }
         if (type == ConnectionType.WEBSOCKET && "HEADER".equals(values.get("auth_type"))
                 && !values.getOrDefault("header_name", "").matches("[A-Za-z0-9!#$%&'*+.^_`|~-]+")) {

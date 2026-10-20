@@ -76,6 +76,21 @@ public enum ConnectionType {
             text("username", "Username", "用户名", true, "default"),
             password("password", "Password", "密码", false))),
 
+    DATABRICKS("Databricks", List.of(Role.SOURCE, Role.SINK), "table", false, List.of(
+            text("host", "Host (without https://)", "主机（不带 https://）", true, ""),
+            number("port", "Port", "端口", "443"),
+            text("http_path", "HTTP path of the SQL warehouse", "SQL warehouse 的 HTTP Path", true,
+                    "/sql/1.0/warehouses/"),
+            text("catalog", "Catalog (Unity Catalog)", "Catalog（Unity Catalog）", true, "main"),
+            text("schema", "Default schema", "默认 schema", false, "default"),
+            select("auth_type", "Authentication", "认证方式", "TOKEN", List.of("TOKEN", "OAUTH_M2M")),
+            password("token", "Personal access token", "个人访问令牌", true).when("auth_type", "TOKEN"),
+            text("client_id", "Service principal client id", "服务主体 Client ID", true, "")
+                    .when("auth_type", "OAUTH_M2M"),
+            password("client_secret", "Service principal secret", "服务主体 Secret", true)
+                    .when("auth_type", "OAUTH_M2M"),
+            text("jdbc_params", "JDBC parameters", "JDBC 参数", false, ""))),
+
     HTTP("HTTP", List.of(Role.SOURCE), "path", List.of(
             text("base_url", "Base URL", "基础地址", true, "https://"),
             select("auth_type", "Authentication", "认证方式", "NONE", List.of("NONE", "BEARER", "BASIC")),
@@ -117,13 +132,28 @@ public enum ConnectionType {
     private final String label;
     private final List<Role> roles;
     private final String objectKind;
+    private final boolean autoCreateTable;
     private final List<ConnectionField> fields;
 
     ConnectionType(String label, List<Role> roles, String objectKind, List<ConnectionField> fields) {
+        this(label, roles, objectKind, true, fields);
+    }
+
+    ConnectionType(String label, List<Role> roles, String objectKind, boolean autoCreateTable,
+                   List<ConnectionField> fields) {
         this.label = label;
         this.roles = roles;
         this.objectKind = objectKind;
+        this.autoCreateTable = autoCreateTable;
         this.fields = fields;
+    }
+
+    /**
+     * @return whether a sink table which does not exist can be created by the job (schema_save_mode), false for a
+     *         database written with the generic JDBC dialect such as Databricks
+     */
+    public boolean autoCreateTable() {
+        return autoCreateTable;
     }
 
     public String label() {

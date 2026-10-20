@@ -729,7 +729,7 @@ export default {
     ai_steps_warnings: '{n} warnings',
     ai_steps_errors: '{n} failed',
     ai_readonly_placeholder:
-      'Read-only, messages can not be sent and the config can not be changed',
+      'The task is online, read-only: messages can not be sent and the config can not be changed. To change the task, take it offline first',
     ai_readonly_empty: 'No AI conversation for this task',
     ai_http_response_note:
       'The raw response is only shown in this conversation, it is not sent to the AI and not saved.',

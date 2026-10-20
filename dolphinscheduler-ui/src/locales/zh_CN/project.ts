@@ -707,7 +707,8 @@ export default {
     ai_steps_summary: '{n} 个步骤 · 用时 {time}',
     ai_steps_warnings: '{n} 个警告',
     ai_steps_errors: '{n} 个失败',
-    ai_readonly_placeholder: '只读查看，不能发送消息或修改配置',
+    ai_readonly_placeholder:
+      '当前任务处于上线状态，只读查看，不能发送消息和修改配置。如要修改任务，请先下线任务',
     ai_readonly_empty: '该任务暂无 AI 对话记录',
     ai_http_response_note:
       '响应原文只在本次对话中显示，不发送给 AI，也不保存。',

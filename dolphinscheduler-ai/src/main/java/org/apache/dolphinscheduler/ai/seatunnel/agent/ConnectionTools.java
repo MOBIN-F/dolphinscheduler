@@ -60,7 +60,8 @@ class ConnectionTools {
     private static final int MAX_LISTED = 200;
     private static final Pattern PARAMETER = Pattern.compile("\\$\\{([^}]*)}");
     private static final List<ConnectionType> INLINE_TYPES = List.of(ConnectionType.KAFKA, ConnectionType.MYSQL,
-            ConnectionType.POSTGRESQL, ConnectionType.CLICKHOUSE, ConnectionType.HTTP, ConnectionType.WEBSOCKET);
+            ConnectionType.POSTGRESQL, ConnectionType.CLICKHOUSE, ConnectionType.DATABRICKS, ConnectionType.HTTP,
+            ConnectionType.WEBSOCKET);
     /**
      * Fields not listed for the LLM: long values without information for the config
      */

@@ -87,9 +87,16 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                     + "read_timeout_ms, otherwise the job never ends. Keep open_messages in this order, the first "
                     + "messages authenticate and subscribe.\n");
         }
+        if (connection.type() == ConnectionType.DATABRICKS) {
+            text.append(databricksRules());
+        }
         if (newTable != null && !newTable.isEmpty()) {
-            text.append("The target table `").append(newTable).append("` does not exist: create it from the source "
-                    + "fields with generate_sink_sql = true and schema_save_mode = \"CREATE_SCHEMA_WHEN_NOT_EXIST\".\n");
+            text.append(connection.type().autoCreateTable()
+                    ? "The target table `" + newTable + "` does not exist: create it from the source fields with "
+                            + "generate_sink_sql = true and schema_save_mode = \"CREATE_SCHEMA_WHEN_NOT_EXIST\".\n"
+                    : "The target table `" + newTable + "` does not exist and " + connection.type().label()
+                            + " tables can not be created by the job: give the user the CREATE TABLE statement to "
+                            + "run first.\n");
         }
         if (!descriptions.isEmpty()) {
             text.append(role == Role.SOURCE ? "Source fields:\n" : "Sink table structure:\n");
@@ -119,6 +126,8 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                 return "Jdbc";
             case CLICKHOUSE:
                 return "Clickhouse";
+            case DATABRICKS:
+                return "Jdbc";
             case HTTP:
                 return "Http";
             case WEBSOCKET:
@@ -139,6 +148,8 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                 return jdbcOptions();
             case CLICKHOUSE:
                 return clickhouseOptions();
+            case DATABRICKS:
+                return databricksOptions();
             case HTTP:
                 return httpOptions();
             case WEBSOCKET:
@@ -241,6 +252,38 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
             lines.add("}");
         }
         return lines;
+    }
+
+    /**
+     * The url of the Databricks JDBC driver with the authentication, the secret is a reference. As a sink, the
+     * catalog is the database and the table is schema.table.
+     */
+    private List<String> databricksOptions() {
+        List<String> lines = new ArrayList<>();
+        lines.add("url = " + quote(DatabricksUrl.of(connection, connection::placeholder)));
+        lines.add("driver = " + quote(DatabricksUrl.DRIVER));
+        if (role == Role.SINK) {
+            lines.add("database = " + quote(connection.param("catalog").trim()));
+            if (objects.size() == 1) {
+                String table = objects.get(0);
+                lines.add("table = " + quote(table.contains(".") ? table
+                        : connection.param("schema").trim() + "." + table));
+            }
+            lines.add("generate_sink_sql = true");
+        } else if (objects.size() == 1) {
+            String table = objects.get(0);
+            lines.add("table_path = " + quote(connection.param("catalog").trim() + "."
+                    + (table.contains(".") ? table : connection.param("schema").trim() + "." + table)));
+        }
+        return lines;
+    }
+
+    private String databricksRules() {
+        return "Databricks is written with the generic JDBC dialect: the target table must exist, never use "
+                + "schema_save_mode or data_save_mode; when the user needs a new table, give the CREATE TABLE ... "
+                + "USING DELTA statement (STRING, BIGINT, INT, DOUBLE, DECIMAL(p,s), BOOLEAN, DATE, TIMESTAMP) to "
+                + "run first. Set batch_size = 1000 or more. Keep the url exactly as given, the secret is injected "
+                + "when the task runs.\n";
     }
 
     /**

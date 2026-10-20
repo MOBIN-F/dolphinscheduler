@@ -252,4 +252,19 @@ public class SeatunnelLineageTest {
         Assertions.assertEquals("/stream", noMessage.sources().get(0).objects().get(0).table().table());
         Assertions.assertEquals("feed.local:8080", noMessage.sources().get(0).address());
     }
+
+    @Test
+    public void testDatabricksSink() {
+        String config =
+                "source {\n  Jdbc {\n    url = \"jdbc:mysql://m1:3306/shop\"\n    table_path = \"shop.orders\"\n  }\n}\n"
+                        + "sink {\n  Jdbc {\n    url = \"jdbc:databricks://dbc-1.cloud.databricks.com:443/default;transportMode=http;"
+                        + "ssl=1;httpPath=/sql/1.0/warehouses/a;ConnCatalog=main;AuthMech=3;UID=token;"
+                        + "PWD=${stconn.dbx.token}\"\n    database = \"main\"\n    table = \"ods.orders\"\n"
+                        + "    generate_sink_sql = true\n  }\n}\n";
+        ParsedJob job = SeatunnelLineageParser.parse(config);
+        Assertions.assertNull(job.error());
+        Assertions.assertEquals(List.of("MYSQL@m1:3306/shop/orders[LITERAL] -> "
+                + "DATABRICKS@dbc-1.cloud.databricks.com:443/main/ods.orders[LITERAL]"),
+                describe(SeatunnelLineage.relations(job, declared(job))));
+    }
 }

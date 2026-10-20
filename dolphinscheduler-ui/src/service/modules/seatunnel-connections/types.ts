@@ -34,6 +34,8 @@ interface ConnectionTypeDef {
   label: string
   roles: ConnectionRole[]
   objectKind: 'topic' | 'table' | 'path' | 'subscription'
+  /** Whether the job can create a sink table which does not exist */
+  autoCreateTable?: boolean
   fields: ConnectionField[]
 }
 

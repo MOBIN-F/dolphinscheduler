@@ -326,12 +326,26 @@ public class AiProperties {
          */
         private Duration timeout = Duration.ofSeconds(10);
 
+        /**
+         * The jar of the Databricks JDBC driver (e.g. databricks-jdbc-3.4.3.jar), loaded in its own class loader to
+         * test and browse the Databricks connections. Empty to look for the driver in the libs of the api-server.
+         */
+        private String databricksDriver = "";
+
         public Duration getTimeout() {
             return timeout;
         }
 
         public void setTimeout(Duration timeout) {
             this.timeout = timeout;
+        }
+
+        public String getDatabricksDriver() {
+            return databricksDriver;
+        }
+
+        public void setDatabricksDriver(String databricksDriver) {
+            this.databricksDriver = databricksDriver;
         }
     }
 

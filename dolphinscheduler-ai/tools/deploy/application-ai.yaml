@@ -36,6 +36,9 @@ ai:
   connection:
     # Timeout to connect, list the topics / tables and sample the data
     timeout: 10s
+    # The jar of the Databricks JDBC driver, to test and browse the Databricks connections (loaded in its own class
+    # loader), e.g. /opt/dolphinscheduler/databricks/databricks-jdbc-3.4.3.jar
+    databricks-driver: ""
   # Personal data in the sampled messages: the AI only gets the format, the page shows it masked
   sensitive:
     # Field name keywords in addition to the built-in ones (phone, email, id_card, name, age, address, ...)

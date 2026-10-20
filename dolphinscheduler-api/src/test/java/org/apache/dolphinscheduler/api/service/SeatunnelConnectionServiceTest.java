@@ -169,6 +169,29 @@ public class SeatunnelConnectionServiceTest {
                 () -> service.create(admin, websocket));
         websocket.getParams().put("header_name", "X-API-KEY");
         Assertions.assertEquals("WEBSOCKET", service.create(admin, websocket).getType());
+
+        // Databricks: the host name only, the HTTP path of the SQL warehouse
+        SeatunnelConnectionRequest databricks = new SeatunnelConnectionRequest();
+        databricks.setConnKey("dbx_prod");
+        databricks.setName("Databricks");
+        databricks.setType("DATABRICKS");
+        databricks.setParams(new HashMap<>());
+        databricks.getParams().put("host", "https://dbc-1.cloud.databricks.com");
+        databricks.getParams().put("http_path", "/sql/1.0/warehouses/abc");
+        databricks.getParams().put("catalog", "main");
+        databricks.setSecrets(Collections.singletonMap("token", "dapi-x"));
+        when(connectionDao.queryByKey("dbx_prod")).thenReturn(Optional.empty());
+        assertThrowsServiceException(Status.SEATUNNEL_CONNECTION_PARAM_INVALID,
+                () -> service.create(admin, databricks));
+        databricks.getParams().put("host", "dbc-1.cloud.databricks.com");
+        databricks.getParams().put("http_path", "sql/1.0/warehouses/abc");
+        assertThrowsServiceException(Status.SEATUNNEL_CONNECTION_PARAM_INVALID,
+                () -> service.create(admin, databricks));
+        databricks.getParams().put("http_path", "/sql/1.0/warehouses/abc");
+        Assertions.assertEquals("DATABRICKS", service.create(admin, databricks).getType());
+        Map<String, Object> type = service.types().stream().filter(item -> "DATABRICKS".equals(item.get("type")))
+                .findFirst().get();
+        Assertions.assertEquals(false, type.get("autoCreateTable"));
     }
 
     @Test

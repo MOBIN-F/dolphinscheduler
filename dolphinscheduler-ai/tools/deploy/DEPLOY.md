@@ -44,7 +44,7 @@
 | `rollback.sh` | 回滚脚本：从备份还原 libs、ui、application.yaml |
 | `api-server-libs/`、`master-server-libs/`、`worker-server-libs/` | 各服务的 jar |
 | `remove-from-api-server-libs.txt` | api-server 中要删除的 14 个旧版 AWS SDK jar |
-| `ui/dolphinscheduler-ui-3.4.2-ai.tar.gz` | 新前端（入口文件 `assets/index.d45e7ca1.js`） |
+| `ui/dolphinscheduler-ui-3.4.2-ai.tar.gz` | 新前端（入口文件 `assets/index.4ed013dd.js`） |
 | `application-ai.yaml` | `ai:` 配置片段 |
 | `ai_tables_mysql.sql` / `ai_tables_postgresql.sql` | 新建 3 张表（`CREATE TABLE IF NOT EXISTS`，不改已有表） |
 | `seatunnel_sync_tables_mysql.sql` / `seatunnel_sync_tables_postgresql.sql` | 新建同步链路的 2 张表（`CREATE TABLE IF NOT EXISTS`，可重复执行） |
@@ -61,6 +61,7 @@
 | Bedrock | api-server 所在 EC2 的实例角色能调用 Claude，见第五节 |
 | 网络 | api-server 能访问 Bedrock（`bedrock-runtime.us-east-1.amazonaws.com:443`），以及要在 AI 助手中浏览的 Kafka、数据库、S3、HTTP 接口（刷新同步链路时，也要能访问任务中用正则匹配的 Kafka 和数据库）；worker 能访问作业实际要读写的地址 |
 | WebSocket（可选） | 要同步 WebSocket 数据时，每台 worker 的 SeaTunnel，以及 api-server 上用于引擎校验的 SeaTunnel，都要放入 `connector-websocket-*.jar`，并在 `connectors/plugin-mapping.properties` 末尾加一行 `seatunnel.source.WebSocket = connector-websocket`。**缺少这一行时，引擎校验仍会通过，但作业运行时报 `Plugin ... WebSocket not found`** |
+| Databricks（可选） | 要读写 Databricks 时：每台 worker 的 SeaTunnel，以及 api-server 上做引擎校验的 SeaTunnel，把 `databricks-jdbc-3.4.3.jar` 放入 SeaTunnel 的 `lib` 目录；api-server 上在 `application.yaml` 中设置 `ai.connection.databricks-driver` 为该 jar 的路径（用于测试连接和浏览表，不要放进 api-server 的 libs）。Databricks 使用通用 JDBC 方言，目标表需要事先建好 |
 | 工具 | 服务器上有 `unzip`，用于检查 jar 版本冲突；没有时脚本给出提示，跳过这项检查 |
 
 ## 四、部署步骤
@@ -229,6 +230,8 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | 发消息报 `not authorized to perform: bedrock:...` | 按第五节加 IAM 权限，不需要重启 |
 | AI 调用接口报 `the request contains a credential … is neither an address the user wrote` | 请求带了 token 或密码，但目标地址不是用户在对话中写过的，也不是选中的连接。凭证只发往这些地址：在消息里写出完整地址，或在安全中心登记该接口。不带凭证的公共接口可以直接调用 |
 | 希望 AI 只能调用用户写过的地址 | 在 `application.yaml` 的 `ai.http-sample` 下设置 `only-user-hosts: true`；要禁止访问内网，可在 `denied-hosts` 中加入网段，例如 `10.0.0.0/8` |
+| Databricks 测试连接报 `The Databricks JDBC driver is not configured` | 未设置 `ai.connection.databricks-driver`，或路径不对，改好后重启 api-server |
+| Databricks 测试连接报 `No answer from Databricks within 50s` | SQL warehouse 处于停止状态，正在启动，稍后重试；或 api-server 访问不到 workspace 的 443 端口 |
 | 同步链路刷新报 `the class com.mysql.cj.jdbc.Driver is not found` | api-server 的 libs 中没有 MySQL JDBC 驱动，把 `mysql-connector-j` 放到 `api-server/libs` 后重启 |
 | 同步链路刷新报 `Public Key Retrieval is not allowed` | MySQL 8 的认证方式要求，在对应连接的“JDBC 参数”中填写 `allowPublicKeyRetrieval=true&useSSL=false`（或启用 SSL） |
 | 同步链路中显示“正则未展开”，原因是 `password is a parameter` | 任务没有使用已注册的连接，密码是任务参数，无法连接。在安全中心 → SeaTunnel配置 中注册该地址的连接后再刷新 |

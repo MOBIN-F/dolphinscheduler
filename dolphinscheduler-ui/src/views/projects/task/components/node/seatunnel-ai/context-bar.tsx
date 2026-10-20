@@ -194,6 +194,8 @@ export default defineComponent({
         parents[role] ||
         (item.createTable ? item.newTable : item.objects[0] || '').split('.')[0]
       const sink = role === 'SINK'
+      // e.g. Databricks: the job can not create the table, the AI gives the CREATE TABLE statement instead
+      const canCreate = props.context.typeOf(key)?.autoCreateTable !== false
       const tables = listed(key, database).map((node) => ({
         label: node.name,
         value: node.path
@@ -266,7 +268,7 @@ export default defineComponent({
               }
             />
           )}
-          {sink && (
+          {sink && canCreate && (
             <NCheckbox
               size='small'
               disabled={props.readonly}

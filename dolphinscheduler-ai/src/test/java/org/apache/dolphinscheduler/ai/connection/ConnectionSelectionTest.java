@@ -301,4 +301,42 @@ public class ConnectionSelectionTest {
                 headerBlock);
         Assertions.assertFalse(headerBlock.contains("open_messages = ["), headerBlock);
     }
+
+    @Test
+    public void testDatabricksBlocks() {
+        SeatunnelConnection token = new SeatunnelConnection("dbx", "Databricks", ConnectionType.DATABRICKS,
+                Map.of("host", "dbc-1234.cloud.databricks.com", "http_path", "/sql/1.0/warehouses/abc",
+                        "catalog", "main", "schema", "ods", "auth_type", "TOKEN"),
+                Map.of("token", MASK));
+        String sink = new ConnectionSelection(Role.SINK, token, List.of("ods.orders"), null, null, null, List.of())
+                .toPrompt();
+        Assertions.assertTrue(sink.contains("Jdbc {"), sink);
+        Assertions.assertTrue(sink.contains("url = \"jdbc:databricks://dbc-1234.cloud.databricks.com:443/default;"
+                + "transportMode=http;ssl=1;httpPath=/sql/1.0/warehouses/abc;ConnCatalog=main;ConnSchema=ods;"
+                + "AuthMech=3;UID=token;PWD=${stconn.dbx.token}\""), sink);
+        Assertions.assertTrue(sink.contains("driver = \"com.databricks.client.jdbc.Driver\""), sink);
+        Assertions.assertTrue(sink.contains("database = \"main\""), sink);
+        Assertions.assertTrue(sink.contains("table = \"ods.orders\""), sink);
+        Assertions.assertTrue(sink.contains("generate_sink_sql = true"), sink);
+        Assertions.assertTrue(sink.contains("never use schema_save_mode"), sink);
+        Assertions.assertFalse(sink.contains(MASK), sink);
+        // A new table is not created by the job
+        String newTable = new ConnectionSelection(Role.SINK, token, List.of(), "ods.events", null, null, List.of())
+                .toPrompt();
+        Assertions.assertTrue(newTable.contains("give the user the CREATE TABLE statement"), newTable);
+        Assertions.assertFalse(newTable.contains("CREATE_SCHEMA_WHEN_NOT_EXIST"), newTable);
+        Assertions.assertFalse(ConnectionType.DATABRICKS.autoCreateTable());
+        Assertions.assertTrue(ConnectionType.MYSQL.autoCreateTable());
+
+        SeatunnelConnection oauth = new SeatunnelConnection("dbx_sp", "Databricks SP", ConnectionType.DATABRICKS,
+                Map.of("host", "adb-1.azuredatabricks.net", "port", "443", "http_path", "/sql/1.0/warehouses/x",
+                        "catalog", "dw", "auth_type", "OAUTH_M2M", "client_id", "c-1", "jdbc_params",
+                        ";UseNativeQuery=1"),
+                Map.of("client_secret", MASK));
+        String source = new ConnectionSelection(Role.SOURCE, oauth, List.of("default.users"), null, null, null,
+                List.of()).toPrompt();
+        Assertions.assertTrue(source.contains("AuthMech=11;Auth_Flow=1;OAuth2ClientId=c-1;"
+                + "OAuth2Secret=${stconn.dbx_sp.client_secret};UseNativeQuery=1"), source);
+        Assertions.assertTrue(source.contains("table_path = \"dw.default.users\""), source);
+    }
 }
