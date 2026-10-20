@@ -15,10 +15,11 @@
  * limitations under the License.
  */
 
-import { reactive } from 'vue'
+import { h, reactive } from 'vue'
 import * as Fields from '../fields/index'
 import type { IJsonItem, INodeData } from '../types'
 import { ITaskData } from '../types'
+import { TaskNameButton } from '../seatunnel-ai/task-name'
 
 export function useSeaTunnel({
   projectCode,
@@ -83,7 +84,14 @@ export function useSeaTunnel({
 
   return {
     json: [
-      Fields.useName(from),
+      {
+        ...Fields.useName(from),
+        // The name from the config: <source>_to_<sink>
+        slots: {
+          suffix: () =>
+            h(TaskNameButton, { model: model as INodeData, readonly })
+        }
+      },
       ...Fields.useTaskDefinition({ projectCode, from, readonly, data, model }),
       Fields.useRunFlag(),
       Fields.useDescription(),

@@ -20,8 +20,10 @@ package org.apache.dolphinscheduler.ai.connection;
 import org.apache.dolphinscheduler.ai.connection.ConnectionType.Role;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -35,8 +37,8 @@ import java.util.stream.Collectors;
  * @param path         the target path of an S3 sink
  * @param fileFormat   the file format of an S3 sink, e.g. parquet
  * @param descriptions the fields of the selected objects
- * @param consumerGroup the consumer group of a Kafka source with a consumer group prefix, e.g. the prefix with the
- *                      task code; null to let the LLM add a suffix to the prefix
+ * @param consumerGroup the consumer group of the job of a Kafka source, e.g. the prefix with the task code; null when
+ *                      the task is not known, the LLM adds a suffix to the prefix
  */
 public record ConnectionSelection(Role role, SeatunnelConnection connection, List<String> objects, String newTable,
         String path, String fileFormat, List<ObjectDescription> descriptions, String consumerGroup) {
@@ -46,6 +48,7 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
         this(role, connection, objects, newTable, path, fileFormat, descriptions, null);
     }
 
+    static final int FETCH_SIZE = 10000;
     private static final String PLAIN_LOGIN = "org.apache.kafka.common.security.plain.PlainLoginModule";
     private static final String SCRAM_LOGIN = "org.apache.kafka.common.security.scram.ScramLoginModule";
 
@@ -63,7 +66,8 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
         text.append("### ").append(side).append(": connection `").append(connection.key()).append("` (")
                 .append(connection.type().label()).append(", \"").append(connection.name()).append("\")\n\n");
         text.append("Use this connector block, keep every value exactly as it is, including the quoted "
-                + "`${stconn...}` references, and add the options the job needs:\n```hocon\n");
+                + "`${stconn...}` references and the parameters of the url (tuned by the platform), and add the "
+                + "options the job needs:\n```hocon\n");
         List<String> lines = options();
         text.append(connector()).append(" {\n");
         lines.forEach(line -> text.append("  ").append(line).append("\n"));
@@ -80,6 +84,16 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                             ? "it must be the prefix followed by a suffix describing the job, never the prefix alone"
                             : "use exactly \"" + consumerGroup + "\"")
                     .append(".\n");
+        } else if (role == Role.SOURCE && connection.type() == ConnectionType.KAFKA && consumerGroup != null
+                && !consumerGroup.isEmpty()) {
+            text.append("consumer.group \"").append(consumerGroup).append("\" is the own group of the task: keep it, "
+                    + "the default group is shared by all the jobs.\n");
+        }
+        if (role == Role.SOURCE && connection.type() == ConnectionType.KAFKA) {
+            text.append("start_mode = \"group_offsets\" with auto.offset.reset = \"latest\" is the default start: the "
+                    + "job continues from the committed offsets, the first run from the latest messages. Change them "
+                    + "only when the user asks for another start (e.g. the history: \"earliest\", or a time: "
+                    + "\"timestamp\" with start_mode.timestamp).\n");
         }
         if (connection.type() == ConnectionType.WEBSOCKET) {
             text.append("WebSocket is a streaming source: the messages are parsed with `schema` (format json or text, "
@@ -98,11 +112,64 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                             + " tables can not be created by the job: give the user the CREATE TABLE statement to "
                             + "run first.\n");
         }
+        if (writesExistingTable()) {
+            text.append(existingTableRules());
+            if (!descriptions.isEmpty()) {
+                text.append(primaryKeyRules());
+            }
+        }
         if (!descriptions.isEmpty()) {
             text.append(role == Role.SOURCE ? "Source fields:\n" : "Sink table structure:\n");
             descriptions.forEach(description -> text.append(description.toPrompt()));
         }
         return text.toString();
+    }
+
+    /**
+     * @return whether the job writes tables which exist: their structure is the contract of the job
+     */
+    public boolean writesExistingTable() {
+        return role == Role.SINK && (newTable == null || newTable.isEmpty()) && !objects.isEmpty()
+                && "table".equals(connection.type().objectKind());
+    }
+
+    static String existingTableRules() {
+        return "The target table exists: its structure below is the contract of the job, the source adapts to it.\n"
+                + "- Write only its columns, with the exact column names (same case); the source fields without a "
+                + "column are not written, list them in the explanation.\n"
+                + "- The types follow the columns: the `schema` of a Kafka / Http / WebSocket source is written "
+                + "with the column types (INT -> int, BIGINT -> bigint, DECIMAL(p,s) -> \"decimal(p, s)\", "
+                + "DATETIME / TIMESTAMP -> timestamp, DATE -> date, TINYINT(1) / BIT / BOOLEAN -> boolean, VARCHAR / "
+                + "TEXT -> string), and the names are the column names unless a field of the messages has another "
+                + "name: then rename it with a `Sql` or `FieldMapper` transform. Convert the other types with CAST "
+                + "in a `Sql` transform.\n"
+                + "- A column which is not null and has no default must get a value; if no source field can give it, "
+                + "say so in the explanation, never invent a value.\n"
+                + "- Keep the table and its data: never schema_save_mode = \"RECREATE_SCHEMA\" or data_save_mode = "
+                + "\"DROP_DATA\".\n";
+    }
+
+    /**
+     * @return the primary key columns of the selected existing table, empty without one
+     */
+    public List<String> primaryKeys() {
+        if (!writesExistingTable() || descriptions.isEmpty()) {
+            return List.of();
+        }
+        return descriptions.get(0).fields().stream().filter(DescribedField::primaryKey).map(DescribedField::name)
+                .collect(Collectors.toList());
+    }
+
+    private String primaryKeyRules() {
+        List<String> keys = primaryKeys();
+        if (keys.isEmpty()) {
+            return "The target table has no primary key: the rows are appended, tell the user that running the job "
+                    + "again writes the rows again.\n";
+        }
+        return "The target table has the primary key " + keys + ": set primary_keys = ["
+                + keys.stream().map(key -> "\"" + key + "\"").collect(Collectors.joining(", "))
+                + "] in the sink so that the rows are updated by key (upsert): a job run again, or restarted from a "
+                + "checkpoint, does not fail on duplicate keys.\n";
     }
 
     /**
@@ -167,15 +234,21 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
         if (!objects.isEmpty()) {
             lines.add("topic = " + quote(String.join(",", objects)));
         }
-        if (!kafkaGroupPrefix().isEmpty() && consumerGroup != null && !consumerGroup.isEmpty()) {
+        boolean source = role == Role.SOURCE;
+        if (source && consumerGroup != null && !consumerGroup.isEmpty()) {
             lines.add("consumer.group = " + quote(consumerGroup));
         }
-        String protocol = connection.param("security_protocol");
-        if (protocol.equals("PLAINTEXT")) {
-            return lines;
-        }
         List<String> config = new ArrayList<>();
-        config.add("security.protocol = " + quote(protocol));
+        if (source) {
+            // From the committed offsets of the group, from the latest messages the first time: reading the whole
+            // topic may be too much
+            lines.add("start_mode = \"group_offsets\"");
+            config.add("auto.offset.reset = \"latest\"");
+        }
+        String protocol = connection.param("security_protocol");
+        if (!protocol.equals("PLAINTEXT")) {
+            config.add("security.protocol = " + quote(protocol));
+        }
         if (protocol.startsWith("SASL")) {
             String mechanism = connection.param("sasl_mechanism");
             config.add("sasl.mechanism = " + quote(mechanism));
@@ -196,9 +269,11 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                 config.add("ssl.key.password = " + quote(connection.placeholder("ssl_key_password")));
             }
         }
-        lines.add("kafka.config = {");
-        config.forEach(line -> lines.add("  " + line));
-        lines.add("}");
+        if (!config.isEmpty()) {
+            lines.add("kafka.config = {");
+            config.forEach(line -> lines.add("  " + line));
+            lines.add("}");
+        }
         return lines;
     }
 
@@ -209,14 +284,51 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
         if (mysql && database.isEmpty() && !objects.isEmpty() && objects.get(0).contains(".")) {
             database = objects.get(0).substring(0, objects.get(0).indexOf('.'));
         }
-        String params = connection.param("jdbc_params");
+        String params = tunedJdbcParams(connection.type(), role, connection.param("jdbc_params"));
         String url = (mysql ? "jdbc:mysql://" : "jdbc:postgresql://") + connection.param("host") + ":"
                 + connection.param("port") + "/" + database + (params.isEmpty() ? "" : "?" + params);
         lines.add("url = " + quote(url));
         lines.add("driver = " + quote(mysql ? "com.mysql.cj.jdbc.Driver" : "org.postgresql.Driver"));
         lines.add("username = " + quote(connection.param("username")));
         lines.add("password = " + quote(connection.placeholder("password")));
+        if (role == Role.SOURCE) {
+            // Read by chunks instead of the whole split in memory
+            lines.add("fetch_size = " + FETCH_SIZE);
+        }
         return lines;
+    }
+
+    /**
+     * The JDBC parameters of the job: the parameters of the user, then the recommended ones the user did not write.
+     * The parameters changing the meaning of the data (time zone, tinyInt1isBit) or the security (SSL) are the
+     * ones of the user only.
+     */
+    static String tunedJdbcParams(ConnectionType type, Role role, String userParams) {
+        String params = userParams == null ? "" : userParams.trim().replaceAll("^[?&]+|&+$", "");
+        Set<String> keys = new HashSet<>();
+        for (String pair : params.split("&")) {
+            if (!pair.isBlank()) {
+                keys.add(pair.split("=", 2)[0].trim().toLowerCase(Locale.ROOT));
+            }
+        }
+        List<String> added = new ArrayList<>();
+        if (type == ConnectionType.MYSQL && role == Role.SOURCE) {
+            // fetch_size streams the rows only with a server cursor; the zero dates fail the job otherwise
+            added.add("useCursorFetch=true");
+            added.add("zeroDateTimeBehavior=convertToNull");
+        } else if (type == ConnectionType.MYSQL) {
+            // MySQL runs the statements of a batch one by one without it
+            added.add("rewriteBatchedStatements=true");
+        } else if (type == ConnectionType.POSTGRESQL && role == Role.SINK) {
+            added.add("reWriteBatchedInserts=true");
+        }
+        StringBuilder result = new StringBuilder(params);
+        for (String pair : added) {
+            if (!keys.contains(pair.split("=", 2)[0].toLowerCase(Locale.ROOT))) {
+                result.append(result.length() == 0 ? "" : "&").append(pair);
+            }
+        }
+        return result.toString();
     }
 
     private List<String> clickhouseOptions() {

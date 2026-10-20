@@ -104,12 +104,23 @@ public class KafkaConnectionBrowser implements ConnectionBrowser {
 
     @Override
     public ObjectDescription describe(SeatunnelConnection connection, String topic) {
-        List<String> messages;
+        Sampled sampled;
         try {
-            messages = latestMessages(connection, topic);
+            sampled = latestMessages(connection, topic);
         } catch (Exception e) {
             throw new IllegalStateException(explain(e, connection, topic), e);
         }
+        // The partitions decide the parallelism of the job
+        return describe(topic, sampled.messages()).withPartitions((long) sampled.partitions());
+    }
+
+    /**
+     * The latest messages of a topic and its number of partitions.
+     */
+    private record Sampled(List<String> messages, int partitions) {
+    }
+
+    private ObjectDescription describe(String topic, List<String> messages) {
         if (messages.isEmpty()) {
             return new ObjectDescription(topic, "unknown", List.of(), null,
                     "no message found in the topic, ask the user for the message format and fields", List.of());
@@ -148,7 +159,7 @@ public class KafkaConnectionBrowser implements ConnectionBrowser {
     /**
      * @return the values of the latest messages of all partitions, the newest first
      */
-    private List<String> latestMessages(SeatunnelConnection connection, String topic) {
+    private Sampled latestMessages(SeatunnelConnection connection, String topic) {
         Properties properties = properties(connection);
         properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
         properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
@@ -182,13 +193,13 @@ public class KafkaConnectionBrowser implements ConnectionBrowser {
             while (!empty && System.currentTimeMillis() < deadline && !reachedEnd(consumer, partitions, end)) {
                 consumer.poll(Duration.ofMillis(500)).forEach(records::add);
             }
-            return records.stream()
+            return new Sampled(records.stream()
                     .filter(record -> record.value() != null)
                     .sorted(Comparator.comparingLong((ConsumerRecord<byte[], byte[]> record) -> record.timestamp())
                             .reversed())
                     .limit(MAX_SAMPLES)
                     .map(record -> new String(record.value(), StandardCharsets.UTF_8))
-                    .collect(Collectors.toList());
+                    .collect(Collectors.toList()), partitions.size());
         }
     }
 

@@ -617,6 +617,9 @@ public enum Status {
             "刷新同步链路失败：{0}"),
     SEATUNNEL_SYNC_EXPORT_ERROR(1405013, "Failed to export the sync lineage",
             "导出同步链路失败"),
+    SEATUNNEL_TASK_NAME_FAILED(1405014,
+            "Can not name the task, write or generate the config with a source and a sink first",
+            "无法生成任务名称，请先编写或生成包含来源和目标的配置"),
             ;
 
     @Getter

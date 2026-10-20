@@ -49,5 +49,6 @@ public record AgentStep(int id, String kind, String state, Map<String, Object> a
     public static final String VALIDATE_LOCAL = "validate_local";
     public static final String VALIDATE_ENGINE = "validate_engine";
     public static final String FIXING = "fixing";
+    public static final String TUNING = "tuning";
     public static final String TOOL = "tool";
 }

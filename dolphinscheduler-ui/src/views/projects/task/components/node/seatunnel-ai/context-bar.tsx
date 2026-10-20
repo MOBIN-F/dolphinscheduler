@@ -15,8 +15,9 @@
  * limitations under the License.
  */
 
-import { defineComponent, PropType, reactive, ref } from 'vue'
+import { computed, defineComponent, PropType, reactive, ref } from 'vue'
 import {
+  NButton,
   NCheckbox,
   NIcon,
   NInput,
@@ -25,15 +26,17 @@ import {
   NSpin,
   NTag
 } from 'naive-ui'
-import { DownOutlined, RightOutlined } from '@vicons/antd'
+import { DownOutlined, RightOutlined, SwapRightOutlined } from '@vicons/antd'
 import { useI18n } from 'vue-i18n'
 import { browseConnection } from '@/service/modules/seatunnel-connections'
 import type {
   BrowseNode,
   ConnectionRole,
+  DescribedField,
   ObjectDescription
 } from '@/service/modules/seatunnel-connections/types'
 import type { ConnectionContext } from './use-connection-context'
+import type { AiSession } from '@/components/ai-assistant/use-ai-session'
 import styles from './context-bar.module.scss'
 
 const FILE_FORMATS = ['parquet', 'orc', 'json', 'csv', 'text']
@@ -52,11 +55,22 @@ export default defineComponent({
     readonly: {
       type: Boolean,
       default: false
+    },
+    // Sends the request to synchronize the selected source to the selected sink
+    session: {
+      type: Object as PropType<AiSession>
     }
   },
   setup(props) {
     const { t } = useI18n()
-    const expanded = ref(false)
+    // Whether the user talked with the AI, the notes of the selection changes do not count
+    const chatted = () =>
+      !!props.session?.state.messages.some((message) => !message.note)
+    // Expanded in a new conversation until the user toggles it
+    const toggled = ref<boolean | null>(null)
+    const expanded = computed(() =>
+      toggled.value !== null ? toggled.value : !chatted()
+    )
     // Browse results by connection key and parent path
     const nodes = reactive<Record<string, BrowseNode[]>>({})
     const loading = reactive<Record<string, boolean>>({})
@@ -138,35 +152,43 @@ export default defineComponent({
     /**
      * Kafka topics or HTTP paths: one level
      */
-    // A WebSocket subscription is a long JSON message, the full text is in the value and the tooltip
+    // A WebSocket subscription is a long JSON message, the full text is in the value and the tooltip. The topics
+    // and the paths are shown in full.
     const shortLabel = (text: string) =>
       text.length > 32 ? text.slice(0, 30) + '...' : text
 
     const renderFlatObjects = (
       role: ConnectionRole,
       multiple: boolean,
-      placeholder = t('project.node.ai_context_object')
+      placeholder = t('project.node.ai_context_object'),
+      short = false
     ) => {
       const item = props.context.selection(role)
       const key = item.connectionKey
+      const label = (text: string) => (short ? shortLabel(text) : text)
       const options = listed(key).map((node) => ({
-        label: shortLabel(node.name),
+        label: label(node.name),
         value: node.path
       }))
       // The objects typed by the user are not listed
       item.objects
         .filter((object) => !options.some((option) => option.value === object))
         .forEach((object) =>
-          options.push({ label: shortLabel(object), value: object })
+          options.push({ label: label(object), value: object })
         )
       return (
-        <div class={styles.objects} title={item.objects.join('\n')}>
+        <div
+          class={[styles.objects, !short && styles['objects-full']]}
+          title={item.objects.join('\n')}
+        >
           <NSelect
             size='small'
             filterable
             tag
             multiple={multiple}
-            maxTagCount={multiple ? 1 : undefined}
+            maxTagCount={multiple && short ? 1 : undefined}
+            consistentMenuWidth={short}
+            menuProps={short ? undefined : { class: styles['full-menu'] }}
             disabled={props.readonly}
             loading={isLoading(key)}
             placeholder={typePlaceholder(key, '', placeholder)}
@@ -340,11 +362,64 @@ export default defineComponent({
       )
     }
 
+    /**
+     * The constraints of a column, or whether a field of the messages may be missing
+     */
+    const renderAttributes = (field: DescribedField, column: boolean) => {
+      const tags = []
+      if (field.primaryKey) {
+        tags.push(
+          <NTag size='tiny' type='info' bordered={false}>
+            {t('project.node.ai_field_primary_key')}
+          </NTag>
+        )
+      }
+      if (column && !field.nullable) {
+        // A column which must be written
+        tags.push(
+          <NTag
+            size='tiny'
+            type={field.hasDefault ? 'default' : 'warning'}
+            bordered={false}
+          >
+            {t('project.node.ai_field_not_null')}
+          </NTag>
+        )
+      }
+      if (field.hasDefault) {
+        tags.push(
+          <NTag size='tiny' bordered={false}>
+            {t('project.node.ai_field_has_default')}
+          </NTag>
+        )
+      }
+      if (!column && field.nullable) {
+        tags.push(
+          <NTag size='tiny' bordered={false}>
+            {t('project.node.ai_field_nullable')}
+          </NTag>
+        )
+      }
+      return tags
+    }
+
     const renderDescriptions = (descriptions: ObjectDescription[]) =>
       descriptions.map((description) => (
         <div class={styles.description} key={description.object}>
           <div class={styles['description-title']}>
             {description.object} · {description.format}
+            {description.rowCount != null
+              ? ' · ' +
+                t('project.node.ai_context_rows', {
+                  n: description.rowCount.toLocaleString()
+                })
+              : ''}
+            {description.partitions != null
+              ? ' · ' +
+                t('project.node.ai_context_partitions', {
+                  n: description.partitions
+                })
+              : ''}
             {description.recordPath && description.recordPath !== '$'
               ? ' · ' + description.recordPath
               : ''}
@@ -353,16 +428,21 @@ export default defineComponent({
             <div class={styles['description-note']}>{description.note}</div>
           )}
           <table class={styles.fields}>
+            <thead>
+              <tr>
+                <th>{t('project.node.ai_field_name')}</th>
+                <th>{t('project.node.ai_field_type')}</th>
+                <th>{t('project.node.ai_field_attributes')}</th>
+                <th>{t('project.node.ai_field_sample')}</th>
+              </tr>
+            </thead>
             <tbody>
               {description.fields.map((field) => (
                 <tr key={field.name}>
-                  <td>
-                    {field.name}
-                    {field.primaryKey ? ' 🔑' : ''}
-                  </td>
-                  <td>
-                    {field.type}
-                    {field.nullable ? '?' : ''}
+                  <td>{field.name}</td>
+                  <td>{field.type}</td>
+                  <td class={styles.attributes}>
+                    {renderAttributes(field, description.format === 'table')}
                   </td>
                   <td class={styles.sample}>
                     {field.sample || field.note || ''}
@@ -381,6 +461,77 @@ export default defineComponent({
           )}
         </div>
       ))
+
+    /**
+     * @return why the synchronization can not be requested, empty when it can
+     */
+    const syncBlocker = () => {
+      const { context, session } = props
+      if (!session) return ''
+      const { state } = session
+      if (props.readonly || state.readonly) return ' '
+      if (!context.selection('SOURCE').connectionKey) {
+        return t('project.node.ai_sync_need_source')
+      }
+      if (!context.selection('SINK').connectionKey) {
+        return t('project.node.ai_sync_need_sink')
+      }
+      if (
+        context.selection('SOURCE').describing ||
+        context.selection('SINK').describing
+      ) {
+        return t('project.node.ai_sync_describing')
+      }
+      if (state.sending || state.loading || state.pendingMessageId !== null) {
+        return ' '
+      }
+      return ''
+    }
+
+    const sync = () => {
+      const { context, session } = props
+      if (!session || syncBlocker()) return
+      const text = t('project.node.ai_sync_message', {
+        source: context.summary('SOURCE'),
+        sink: context.summary('SINK')
+      })
+      // A config was already discussed, it is generated again for the selection
+      session.send(
+        chatted() ? text + t('project.node.ai_sync_regenerate') : text
+      )
+      toggled.value = false
+    }
+
+    const renderSyncButton = (small: boolean) => {
+      const blocker = syncBlocker()
+      return (
+        <NButton
+          size={small ? 'tiny' : 'small'}
+          type='primary'
+          block={!small}
+          secondary={small}
+          disabled={!!blocker}
+          loading={!small && !!props.session?.state.sending}
+          onClick={(event: MouseEvent) => {
+            // The header toggles the bar on click
+            event.stopPropagation()
+            sync()
+          }}
+        >
+          {{
+            icon: () => (
+              <NIcon>
+                <SwapRightOutlined />
+              </NIcon>
+            ),
+            default: () =>
+              small
+                ? t('project.node.ai_sync_short')
+                : t('project.node.ai_sync_button')
+          }}
+        </NButton>
+      )
+    }
 
     const renderStatus = (role: ConnectionRole) => {
       const item = props.context.selection(role)
@@ -424,8 +575,10 @@ export default defineComponent({
     const renderRole = (role: ConnectionRole) => {
       const item = props.context.selection(role)
       const type = props.context.typeOf(item.connectionKey)
+      // The topics and the paths take a line of their own
+      const fullObjects = type?.objectKind === 'topic' || type?.type === 'HTTP'
       return (
-        <div class={styles.role}>
+        <div class={[styles.role, fullObjects && styles['role-wrap']]}>
           <span class={styles.label}>{roleLabel(role)}</span>
           <NSelect
             class={styles.connection}
@@ -446,7 +599,8 @@ export default defineComponent({
             renderFlatObjects(
               role,
               true,
-              t('project.node.ai_context_subscription')
+              t('project.node.ai_context_subscription'),
+              true
             )}
           {type?.type === 'S3' && renderS3(role)}
           <span class={styles.status}>{renderStatus(role)}</span>
@@ -463,7 +617,7 @@ export default defineComponent({
         <div class={styles['context-bar']}>
           <div
             class={styles.header}
-            onClick={() => (expanded.value = !expanded.value)}
+            onClick={() => (toggled.value = !expanded.value)}
           >
             <NIcon size={12}>
               {expanded.value ? <DownOutlined /> : <RightOutlined />}
@@ -481,11 +635,24 @@ export default defineComponent({
                     .join('  ·  ')
                 : t('project.node.ai_context_none')}
             </span>
+            {props.session && !expanded.value && (
+              <span class={styles['header-sync']}>
+                {renderSyncButton(true)}
+              </span>
+            )}
           </div>
           {expanded.value && (
             <div class={styles.body}>
               {renderRole('SOURCE')}
               {renderRole('SINK')}
+              {props.session && !props.readonly && (
+                <div class={styles.sync}>
+                  {renderSyncButton(false)}
+                  {syncBlocker().trim() && (
+                    <div class={styles['sync-tip']}>{syncBlocker()}</div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

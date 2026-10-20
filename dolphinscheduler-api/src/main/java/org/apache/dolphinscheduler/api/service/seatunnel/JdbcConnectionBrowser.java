@@ -184,8 +184,45 @@ public class JdbcConnectionBrowser implements ConnectionBrowser {
             if (fields.isEmpty()) {
                 throw new IllegalArgumentException("Table " + object + " not found");
             }
-            return new ObjectDescription(object, "table", fields, null, "", List.of());
+            // The size of the table decides the parallelism of the job
+            return new ObjectDescription(object, "table", fields, null, "", List.of())
+                    .withRowCount(rowCount(connection.type(), jdbc, database, table));
         }
+    }
+
+    /**
+     * @return the estimated rows of a table from the statistics of the database, null when not known
+     */
+    static Long rowCount(ConnectionType type, Connection jdbc, String database, String table) {
+        String sql;
+        switch (type) {
+            case MYSQL:
+                sql = "SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
+                break;
+            case POSTGRESQL:
+                sql = "SELECT c.reltuples::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                        + "WHERE n.nspname = ? AND c.relname = ?";
+                break;
+            case CLICKHOUSE:
+                sql = "SELECT total_rows FROM system.tables WHERE database = ? AND name = ?";
+                break;
+            default:
+                return null;
+        }
+        try (PreparedStatement statement = jdbc.prepareStatement(sql)) {
+            statement.setString(1, database);
+            statement.setString(2, table);
+            try (ResultSet rows = statement.executeQuery()) {
+                if (rows.next()) {
+                    long count = rows.getLong(1);
+                    // -1: PostgreSQL has never analyzed the table
+                    return rows.wasNull() || count < 0 ? null : count;
+                }
+            }
+        } catch (SQLException e) {
+            // The statistics are optional
+        }
+        return null;
     }
 
     private List<DescribedField> columns(ConnectionType type, Connection jdbc, String database,
@@ -220,25 +257,51 @@ public class JdbcConnectionBrowser implements ConnectionBrowser {
                 }
                 fields.add(new DescribedField(name, typeName,
                         columns.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls, primaryKeys.contains(name),
-                        "", columns.getString("REMARKS")));
+                        "", columns.getString("REMARKS"), hasDefault(columns)));
             }
         }
         return fields;
+    }
+
+    /**
+     * @return whether the column can be left out of an insert: a default value, auto increment or generated
+     */
+    static boolean hasDefault(ResultSet columns) {
+        try {
+            if (columns.getString("COLUMN_DEF") != null) {
+                return true;
+            }
+        } catch (SQLException e) {
+            // Not given by the driver
+        }
+        for (String flag : new String[]{"IS_AUTOINCREMENT", "IS_GENERATEDCOLUMN"}) {
+            try {
+                if ("YES".equalsIgnoreCase(columns.getString(flag))) {
+                    return true;
+                }
+            } catch (SQLException e) {
+                // Not given by the driver
+            }
+        }
+        return false;
     }
 
     private List<DescribedField> clickhouseColumns(Connection jdbc, String database,
                                                    String table) throws SQLException {
         List<DescribedField> fields = new ArrayList<>();
         try (
-                PreparedStatement statement = jdbc.prepareStatement("SELECT name, type, is_in_primary_key, comment "
-                        + "FROM system.columns WHERE database = ? AND table = ? ORDER BY position")) {
+                PreparedStatement statement = jdbc.prepareStatement("SELECT name, type, is_in_primary_key, comment, "
+                        + "default_kind FROM system.columns WHERE database = ? AND table = ? ORDER BY position")) {
             statement.setString(1, database);
             statement.setString(2, table);
             try (ResultSet columns = statement.executeQuery()) {
                 while (columns.next()) {
                     String type = columns.getString(2);
+                    // default_kind: DEFAULT, MATERIALIZED, ALIAS or EPHEMERAL, empty without an expression
+                    String defaultKind = columns.getString(5);
                     fields.add(new DescribedField(columns.getString(1), type, type.startsWith("Nullable("),
-                            columns.getInt(3) == 1, "", columns.getString(4)));
+                            columns.getInt(3) == 1, "", columns.getString(4),
+                            defaultKind != null && !defaultKind.isEmpty()));
                 }
             }
         }

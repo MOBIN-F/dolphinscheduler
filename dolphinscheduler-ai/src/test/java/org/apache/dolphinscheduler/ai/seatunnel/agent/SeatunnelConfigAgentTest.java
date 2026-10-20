@@ -223,4 +223,81 @@ public class SeatunnelConfigAgentTest {
                 SeatunnelConfigAgent.extractConfig("```\nsource {}\nsink {}\n```"));
         Assertions.assertEquals("a = 1", SeatunnelConfigAgent.extractConfig("```bash\nls\n```\n```hocon\na = 1\n```"));
     }
+
+    private static final String HTTP_CONFIG = "env {\n  parallelism = 2\n  job.mode = \"BATCH\"\n}\n"
+            + "source {\n  Http {\n    url = \"https://api.example.com/v1/orders\"\n    method = \"GET\"\n"
+            + "    format = \"json\"\n    schema {\n      fields {\n        id = \"int\"\n      }\n    }\n"
+            + "    plugin_output = \"t\"\n  }\n}\nsink {\n  Console {\n    plugin_input = \"t\"\n  }\n}";
+
+    private SeatunnelConfigAgent tunedAgent(ScriptedModel model) {
+        return agent(model).withTuner(new org.apache.dolphinscheduler.ai.seatunnel.tuning.SeatunnelTuner(8));
+    }
+
+    @Test
+    public void testTuningApplied() {
+        ScriptedModel model = new ScriptedModel();
+        model.replies.add(AiMessage.from("```hocon\n" + HTTP_CONFIG + "\n```\nReads the orders."));
+        model.replies.add(AiMessage.from("```hocon\n" + HTTP_CONFIG.replace("parallelism = 2", "parallelism = 1")
+                + "\n```\n调优说明\n- parallelism = 1: the Http source has a single reader"));
+        RecordingListener listener = new RecordingListener();
+        tunedAgent(model).chat(new SeatunnelChatRequest(List.of(), "sync the orders api", "", Map.of()), listener,
+                () -> false);
+
+        Assertions.assertNull(listener.error);
+        Assertions.assertTrue(listener.proposal.script().contains("parallelism = 1"), listener.proposal.script());
+        Assertions.assertTrue(listener.proposal.valid(), listener.proposal.localValidation().describe());
+        Assertions.assertTrue(listener.proposal.explanation().startsWith("Reads the orders."));
+        Assertions.assertTrue(listener.proposal.explanation().contains("调优说明"), listener.proposal.explanation());
+        // The tuning request lists the items of the rules
+        UserMessage tuning = (UserMessage) model.requests.get(1).get(model.requests.get(1).size() - 1);
+        Assertions.assertTrue(tuning.singleText().contains("env: parallelism = 1"), tuning.singleText());
+        AgentStep step = listener.ended.stream().filter(item -> item.kind().equals(AgentStep.TUNING)).findFirst()
+                .get();
+        Assertions.assertEquals(AgentStep.OK, step.state());
+        Assertions.assertEquals(1, step.result().get("items"));
+        Assertions.assertEquals(1, step.result().get("applied"));
+        Assertions.assertTrue(listener.statuses.contains("tuning:1"), listener.statuses.toString());
+        // Validated again after the tuning
+        Assertions.assertEquals(2, listener.steps().stream().filter(item -> item.startsWith("validate_local"))
+                .count(), listener.steps().toString());
+    }
+
+    @Test
+    public void testNothingToTune() {
+        ScriptedModel model = new ScriptedModel();
+        String tuned = HTTP_CONFIG.replace("parallelism = 2", "parallelism = 1");
+        model.replies.add(AiMessage.from("```hocon\n" + tuned + "\n```\nReads the orders."));
+        RecordingListener listener = new RecordingListener();
+        tunedAgent(model).chat(new SeatunnelChatRequest(List.of(), "sync the orders api", "", Map.of()), listener,
+                () -> false);
+
+        Assertions.assertEquals(tuned, listener.proposal.script());
+        Assertions.assertEquals(1, model.requests.size());
+        AgentStep step = listener.ended.stream().filter(item -> item.kind().equals(AgentStep.TUNING)).findFirst()
+                .get();
+        Assertions.assertEquals(0, step.result().get("items"));
+    }
+
+    @Test
+    public void testInvalidTuningIsDropped() {
+        ScriptedModel model = new ScriptedModel();
+        model.replies.add(AiMessage.from("```hocon\n" + HTTP_CONFIG + "\n```\nReads the orders."));
+        String broken = HTTP_CONFIG.replace("parallelism = 2", "parallelism = 1").replace("Console", "NoSuchSink");
+        model.replies.add(AiMessage.from("```hocon\n" + broken + "\n```\n调优说明"));
+        // The single fix allowed fails as well
+        model.replies.add(AiMessage.from("```hocon\n" + broken + "\n```\nStill broken."));
+        RecordingListener listener = new RecordingListener();
+        tunedAgent(model).chat(new SeatunnelChatRequest(List.of(), "sync the orders api", "", Map.of()), listener,
+                () -> false);
+
+        // The config before the tuning stays, validated
+        Assertions.assertEquals(HTTP_CONFIG, listener.proposal.script());
+        Assertions.assertTrue(listener.proposal.valid(), listener.proposal.localValidation().describe());
+        Assertions.assertEquals("Reads the orders.", listener.proposal.explanation());
+        Assertions.assertEquals(3, model.requests.size());
+        AgentStep step = listener.ended.stream().filter(item -> item.kind().equals(AgentStep.TUNING)).findFirst()
+                .get();
+        Assertions.assertEquals(AgentStep.WARN, step.state());
+        Assertions.assertEquals(true, step.result().get("kept"));
+    }
 }

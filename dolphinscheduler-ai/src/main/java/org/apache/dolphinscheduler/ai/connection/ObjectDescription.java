@@ -26,9 +26,24 @@ import java.util.List;
  * @param recordPath the JsonPath of the records in a JSON document, e.g. {@code $.data.list}, null when not nested
  * @param note      extra information for the LLM, e.g. no message found in the topic
  * @param samples   the raw messages or response, shown to the user only: not sent to the LLM and not saved
+ * @param rowCount  the estimated rows of a table, null when not known
+ * @param partitions the partitions of a topic, null when not known
  */
 public record ObjectDescription(String object, String format, List<DescribedField> fields, String recordPath,
-        String note, List<String> samples) {
+        String note, List<String> samples, Long rowCount, Long partitions) {
+
+    public ObjectDescription(String object, String format, List<DescribedField> fields, String recordPath,
+                             String note, List<String> samples) {
+        this(object, format, fields, recordPath, note, samples, null, null);
+    }
+
+    public ObjectDescription withRowCount(Long rows) {
+        return new ObjectDescription(object, format, fields, recordPath, note, samples, rows, partitions);
+    }
+
+    public ObjectDescription withPartitions(Long count) {
+        return new ObjectDescription(object, format, fields, recordPath, note, samples, rowCount, count);
+    }
 
     /**
      * @return the description for the LLM, without the raw samples
@@ -37,6 +52,12 @@ public record ObjectDescription(String object, String format, List<DescribedFiel
         StringBuilder text = new StringBuilder("- ").append(object).append(" (").append(format).append(")");
         if (recordPath != null && !recordPath.isEmpty() && !recordPath.equals("$")) {
             text.append(", records at ").append(recordPath);
+        }
+        if (rowCount != null) {
+            text.append(", about ").append(String.format("%,d", rowCount)).append(" rows");
+        }
+        if (partitions != null) {
+            text.append(", ").append(partitions).append(" partitions");
         }
         text.append("\n");
         if (note != null && !note.isEmpty()) {
@@ -49,6 +70,11 @@ public record ObjectDescription(String object, String format, List<DescribedFiel
             }
             if (field.nullable()) {
                 text.append(", nullable");
+            } else if ("table".equals(format)) {
+                text.append(", not null");
+            }
+            if (field.hasDefault()) {
+                text.append(", has default (may be left out)");
             }
             if (field.note() != null && !field.note().isEmpty()) {
                 text.append(", ").append(field.note());

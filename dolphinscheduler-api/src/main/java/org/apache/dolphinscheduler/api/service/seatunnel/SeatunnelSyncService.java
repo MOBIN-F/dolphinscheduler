@@ -49,4 +49,10 @@ public interface SeatunnelSyncService {
      * Refresh the relations of the SeaTunnel tasks of the visible projects, all of them when no task is given.
      */
     SeatunnelSyncRefreshResult refresh(User loginUser, List<Long> taskCodes);
+
+    /**
+     * @return the name of a SeaTunnel task from its config: {@code <source type>_<source object>_to_<sink
+     *         type>_<sink object>[_stream]}
+     */
+    String taskName(String script);
 }

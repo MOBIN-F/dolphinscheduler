@@ -66,9 +66,22 @@ public class ConnectionSelectionTest {
         ConnectionSelection selection = new ConnectionSelection(Role.SINK, pg, List.of(), "public.orders", null,
                 null, List.of());
         String prompt = selection.toPrompt();
-        Assertions.assertTrue(prompt.contains("url = \"jdbc:postgresql://pg:5432/dw\""), prompt);
+        Assertions.assertTrue(prompt.contains("url = \"jdbc:postgresql://pg:5432/dw?reWriteBatchedInserts=true\""),
+                prompt);
         Assertions.assertTrue(prompt.contains("password = \"${stconn.pg_dw.password}\""), prompt);
         Assertions.assertTrue(prompt.contains("CREATE_SCHEMA_WHEN_NOT_EXIST"), prompt);
+        Assertions.assertFalse(prompt.contains("The target table exists"), prompt);
+
+        // An existing table decides the columns and their types
+        ConnectionSelection existing = new ConnectionSelection(Role.SINK, pg, List.of("public.orders"), null, null,
+                null, List.of(new ObjectDescription("public.orders", "table", List.of(
+                        new DescribedField("id", "int4", false, true, "", ""),
+                        new DescribedField("flag", "int4", false, false, "", "", true)), null, "", List.of())));
+        String existingPrompt = existing.toPrompt();
+        Assertions.assertTrue(existingPrompt.contains("The target table exists"), existingPrompt);
+        Assertions.assertTrue(existingPrompt.contains("never schema_save_mode = \"RECREATE_SCHEMA\""), existingPrompt);
+        Assertions.assertTrue(existingPrompt.contains("- id: int4, primary key, not null"), existingPrompt);
+        Assertions.assertTrue(existingPrompt.contains("- flag: int4, not null, has default"), existingPrompt);
 
         // The rendered block passes the local validation once the job options are added
         String config = "env { job.mode = \"BATCH\" }\n"
@@ -91,7 +104,9 @@ public class ConnectionSelectionTest {
                         new DescribedField("amount", "DECIMAL(10,2)", true, false, "", "order amount")),
                         null, "", List.of("raw"))))
                                 .toPrompt();
-        Assertions.assertTrue(prompt.contains("url = \"jdbc:mysql://m:3306/shop?useSSL=false\""), prompt);
+        Assertions.assertTrue(prompt.contains("url = \"jdbc:mysql://m:3306/shop?useSSL=false&useCursorFetch=true"
+                + "&zeroDateTimeBehavior=convertToNull\""), prompt);
+        Assertions.assertTrue(prompt.contains("fetch_size = 10000"), prompt);
         Assertions.assertTrue(prompt.contains("- id: BIGINT, primary key"), prompt);
         Assertions.assertTrue(prompt.contains("- amount: DECIMAL(10,2), nullable, order amount"), prompt);
         // The raw samples are not in the prompt
@@ -146,6 +161,8 @@ public class ConnectionSelectionTest {
     public void testConsumerGroupNames() {
         Assertions.assertEquals("team-a-ds-123", KafkaConsumerGroups.ofTask("team-a", 123L));
         Assertions.assertEquals("team-a-ds-123", KafkaConsumerGroups.ofTask("team-a-", 123L));
+        // Without a prefix the task has its own group as well
+        Assertions.assertEquals("ds_seatunnel_123", KafkaConsumerGroups.ofTask("", 123L));
         Assertions.assertEquals("team.a.ds-123", KafkaConsumerGroups.ofTask("team.a.", 123L));
         Assertions.assertTrue(KafkaConsumerGroups.isValid("team-a", "team-a-orders"));
         Assertions.assertFalse(KafkaConsumerGroups.isValid("team-a", "team-a"));
@@ -174,8 +191,8 @@ public class ConnectionSelectionTest {
                 selections).get(0).message().contains("not the prefix alone"));
         Assertions.assertEquals(ValidationIssue.Level.ERROR, ConnectionConfigChecker.check(String.format(block,
                 "consumer.group = \"other-x\""), selections).get(0).level());
-        // Another suffix is allowed but not the group of the task
-        Assertions.assertEquals(ValidationIssue.Level.WARNING, ConnectionConfigChecker.check(String.format(block,
+        // Another suffix is authorized but the job would lose the offsets of the group of the task
+        Assertions.assertEquals(ValidationIssue.Level.ERROR, ConnectionConfigChecker.check(String.format(block,
                 "consumer.group = \"team-a-other\""), selections).get(0).level());
         // Another Kafka cluster in the config is not checked
         Assertions.assertTrue(ConnectionConfigChecker.check("source { Kafka { bootstrap.servers = \"x:9092\" } }",
@@ -338,5 +355,60 @@ public class ConnectionSelectionTest {
         Assertions.assertTrue(source.contains("AuthMech=11;Auth_Flow=1;OAuth2ClientId=c-1;"
                 + "OAuth2Secret=${stconn.dbx_sp.client_secret};UseNativeQuery=1"), source);
         Assertions.assertTrue(source.contains("table_path = \"dw.default.users\""), source);
+    }
+
+    @Test
+    public void testTunedConnectorBlocks() {
+        SeatunnelConnection kafka = new SeatunnelConnection("k", "Kafka", ConnectionType.KAFKA,
+                Map.of("bootstrap_servers", "k1:9092", "security_protocol", "PLAINTEXT"), Map.of());
+        String source = new ConnectionSelection(Role.SOURCE, kafka, List.of("orders"), null, null, null,
+                List.of(new ObjectDescription("orders", "json", List.of(), null, "", List.of(), null, 3L)),
+                "ds_seatunnel_7").toPrompt();
+        Assertions.assertTrue(source.contains("consumer.group = \"ds_seatunnel_7\""), source);
+        Assertions.assertTrue(source.contains("start_mode = \"group_offsets\""), source);
+        Assertions.assertTrue(source.contains("auto.offset.reset = \"latest\""), source);
+        Assertions.assertTrue(source.contains("the own group of the task"), source);
+        Assertions.assertTrue(source.contains("3 partitions"), source);
+        // A sink topic has no group and no start
+        String sink = new ConnectionSelection(Role.SINK, kafka, List.of("out"), null, null, null, List.of())
+                .toPrompt();
+        Assertions.assertFalse(sink.contains("start_mode") || sink.contains("kafka.config"), sink);
+
+        SeatunnelConnection mysql = new SeatunnelConnection("m", "MySQL", ConnectionType.MYSQL,
+                Map.of("host", "db", "port", "3306", "database", "dw", "username", "u", "jdbc_params",
+                        "useSSL=false"),
+                Map.of("password", MASK));
+        ConnectionSelection table = new ConnectionSelection(Role.SINK, mysql, List.of("dw.orders"), null, null, null,
+                List.of(new ObjectDescription("dw.orders", "table", List.of(
+                        new DescribedField("id", "INT", false, true, "", "")), null, "", List.of(), 1200L, null)));
+        String prompt = table.toPrompt();
+        Assertions.assertTrue(prompt.contains("jdbc:mysql://db:3306/dw?useSSL=false&rewriteBatchedStatements=true"),
+                prompt);
+        Assertions.assertTrue(prompt.contains("set primary_keys = [\"id\"]"), prompt);
+        Assertions.assertTrue(prompt.contains("about 1,200 rows"), prompt);
+        Assertions.assertEquals(List.of("id"), table.primaryKeys());
+        // The source url is not changed
+        String read = new ConnectionSelection(Role.SOURCE, mysql, List.of("dw.orders"), null, null, null, List.of())
+                .toPrompt();
+        Assertions.assertFalse(read.contains("rewriteBatchedStatements"), read);
+    }
+
+    @Test
+    public void testTunedJdbcParams() {
+        Assertions.assertEquals("useCursorFetch=true&zeroDateTimeBehavior=convertToNull",
+                ConnectionSelection.tunedJdbcParams(ConnectionType.MYSQL, Role.SOURCE, ""));
+        Assertions.assertEquals("rewriteBatchedStatements=true",
+                ConnectionSelection.tunedJdbcParams(ConnectionType.MYSQL, Role.SINK, null));
+        Assertions.assertEquals("ssl=true&reWriteBatchedInserts=true",
+                ConnectionSelection.tunedJdbcParams(ConnectionType.POSTGRESQL, Role.SINK, "ssl=true"));
+        Assertions.assertEquals("",
+                ConnectionSelection.tunedJdbcParams(ConnectionType.POSTGRESQL, Role.SOURCE, ""));
+        // The values of the user are kept, whatever the case of the key, the time zone is never added
+        Assertions.assertEquals("serverTimezone=Asia/Shanghai&USECURSORFETCH=false&zeroDateTimeBehavior=convertToNull",
+                ConnectionSelection.tunedJdbcParams(ConnectionType.MYSQL, Role.SOURCE,
+                        "serverTimezone=Asia/Shanghai&USECURSORFETCH=false"));
+        Assertions.assertEquals("useSSL=false&rewriteBatchedStatements=false",
+                ConnectionSelection.tunedJdbcParams(ConnectionType.MYSQL, Role.SINK,
+                        "?useSSL=false&rewriteBatchedStatements=false&"));
     }
 }

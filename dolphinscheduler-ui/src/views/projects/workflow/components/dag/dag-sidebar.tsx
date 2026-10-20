@@ -95,7 +95,7 @@ export default defineComponent({
 
     return () => (
       <div class={styles.sidebar}>
-        <NCollapse default-expanded-names='1' accordion>
+        <NCollapse default-expanded-names='4' accordion>
           {variables.fav.length > 0 && (
             <NCollapseItem
               title={t('project.menu.fav')}

@@ -226,7 +226,10 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | master 日志：`Failed to decrypt the SeaTunnel connection secrets` | master 和 api-server 的密钥不一致，或者保存连接后修改过密钥 |
 | AI 助手顶部没有“数据来源 / 写入目标” | 当前用户没有被授权任何连接（管理员能看到全部） |
 | 测试连接报 `... needs the AI assistant to be enabled` | Kafka / HTTP 连接的浏览依赖 AI 模块，需要 `ai.enabled: true` |
-| Kafka 读不到样例或作业报 `GroupAuthorizationException` | 连接没有填“消费者组前缀”，或账号没有该前缀的消费者组权限。读样例使用 `<前缀>-dolphinscheduler-ai-sample`，作业使用 `<前缀>-ds-<任务code>` |
+| Kafka 读不到样例或作业报 `GroupAuthorizationException` | 连接没有填“消费者组前缀”，或账号没有该前缀的消费者组权限。读样例使用 `<前缀>-dolphinscheduler-ai-sample`，作业使用 `<前缀>-ds-<任务code>`；没有前缀时作业使用 `ds_seatunnel_<任务code>` |
+| AI 生成的 Kafka 作业第一次运行读不到已有消息 | 调优规则默认 `start_mode = "group_offsets"` 加 `auto.offset.reset = "latest"`：首次从最新位置开始读，之后从已提交的位置继续。需要历史数据时在对话中说明“从最早开始读” |
+| AI 生成的作业 url 比连接里多了几个 JDBC 参数 | 调优规则在用户参数后补齐推荐参数：MySQL 读取 `useCursorFetch=true`、`zeroDateTimeBehavior=convertToNull`，MySQL 写入 `rewriteBatchedStatements=true`，PostgreSQL 写入 `reWriteBatchedInserts=true`，读取时设置 `fetch_size = 10000`。连接里写了的同名参数优先，例如不希望零日期读成 NULL 时，在“JDBC 参数”中写 `zeroDateTimeBehavior=EXCEPTION`；时区、SSL 只使用连接里的值 |
+| AI 生成的配置并行度太高或太低 | 调优规则按 topic 分区数和表的估计行数设置并行度，最大值是 `ai.tuning.max-parallelism`（默认 8），按 SeaTunnel 集群规模修改；关闭调优：`ai.tuning.enabled: false` |
 | 发消息报 `not authorized to perform: bedrock:...` | 按第五节加 IAM 权限，不需要重启 |
 | AI 调用接口报 `the request contains a credential … is neither an address the user wrote` | 请求带了 token 或密码，但目标地址不是用户在对话中写过的，也不是选中的连接。凭证只发往这些地址：在消息里写出完整地址，或在安全中心登记该接口。不带凭证的公共接口可以直接调用 |
 | 希望 AI 只能调用用户写过的地址 | 在 `application.yaml` 的 `ai.http-sample` 下设置 `only-user-hosts: true`；要禁止访问内网，可在 `denied-hosts` 中加入网段，例如 `10.0.0.0/8` |

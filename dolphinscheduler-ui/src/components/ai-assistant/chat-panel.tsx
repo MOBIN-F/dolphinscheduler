@@ -65,6 +65,13 @@ const props = {
   header: {
     type: Function as PropType<() => any>,
     default: undefined
+  },
+  /**
+   * Rendered above the examples of an empty conversation, e.g. the steps to follow
+   */
+  welcome: {
+    type: Function as PropType<() => any>,
+    default: undefined
   }
 }
 
@@ -165,6 +172,8 @@ export default defineComponent({
           return t('project.node.ai_status_validating_engine')
         case 'fixing':
           return t('project.node.ai_status_fixing', { n: args.round })
+        case 'tuning':
+          return t('project.node.ai_step_tuning')
         default:
           return String(args.name || step.kind)
       }
@@ -239,6 +248,14 @@ export default defineComponent({
           return result.generated
             ? t('project.node.ai_step_fixed')
             : t('project.node.ai_step_not_fixed')
+        case 'tuning':
+          if (!result.items) return t('project.node.ai_step_tuning_none')
+          return result.kept
+            ? t('project.node.ai_step_tuning_kept')
+            : t('project.node.ai_step_tuning_applied', {
+                applied: result.applied || 0,
+                n: result.items
+              })
         default:
           return step.state === 'error' ? t('project.node.ai_step_failed') : ''
       }
@@ -362,6 +379,9 @@ export default defineComponent({
       }
       if (status === 'fixing') {
         return t('project.node.ai_status_fixing', { n: detail })
+      }
+      if (status === 'tuning') {
+        return t('project.node.ai_status_tuning', { n: detail })
       }
       if (status === 'http_sample') {
         return t('project.node.ai_status_http_sample', { target: detail || '' })
@@ -651,7 +671,11 @@ export default defineComponent({
               </div>
             ) : state.messages.length === 0 ? (
               <div class={styles.welcome}>
-                <p>{t('project.node.ai_welcome')}</p>
+                {props.welcome ? (
+                  props.welcome()
+                ) : (
+                  <p>{t('project.node.ai_welcome')}</p>
+                )}
                 {props.examples.map((example) => (
                   <div
                     class={styles.example}

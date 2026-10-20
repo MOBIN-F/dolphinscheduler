@@ -37,6 +37,16 @@ public class DescribedObject {
 
     private List<Field> fields;
 
+    /**
+     * The estimated rows of a table, null when not known
+     */
+    private Long rowCount;
+
+    /**
+     * The partitions of a topic, null when not known
+     */
+    private Long partitions;
+
     @Data
     public static class Field {
 
@@ -51,5 +61,10 @@ public class DescribedObject {
         private String sample;
 
         private String note;
+
+        /**
+         * A column with a default value or auto increment, it can be left out of an insert
+         */
+        private boolean hasDefault;
     }
 }

@@ -30,6 +30,8 @@ export function useName(from?: number): IJsonItem {
       maxLength: 100
     },
     validate: {
+      // Validated alone when the name is generated
+      key: 'name',
       trigger: ['input', 'blur'],
       required: true,
       message: t('project.node.name_tips')

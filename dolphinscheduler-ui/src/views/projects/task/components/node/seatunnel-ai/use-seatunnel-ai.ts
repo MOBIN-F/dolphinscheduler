@@ -19,6 +19,7 @@ import { useI18n } from 'vue-i18n'
 import { useAiSession } from '@/components/ai-assistant/use-ai-session'
 import type { AiSession } from '@/components/ai-assistant/use-ai-session'
 import { useConnectionContext } from './use-connection-context'
+import { fillTaskName } from './task-name'
 import {
   deleteAiConversation,
   getAiConversation,
@@ -78,6 +79,8 @@ export function useSeatunnelAi(
     setScript: (script: string) => {
       model.useCustom = true
       model.rawScript = script
+      // A new task is named from the accepted config
+      if (!model.name) fillTaskName(model, true)
     },
     userName: () => (userStore.getUserInfo as UserInfoRes)?.userName || '',
     readonly,

@@ -74,6 +74,8 @@ interface DescribedField {
   primaryKey: boolean
   sample?: string
   note?: string
+  // A column with a default value or auto increment, it can be left out of an insert
+  hasDefault?: boolean
 }
 
 interface ObjectDescription {
@@ -86,6 +88,9 @@ interface ObjectDescription {
    * Raw messages or response, shown to the user only, not sent to the AI and not saved
    */
   samples?: string[]
+  // The estimated rows of a table, the partitions of a topic: they decide the parallelism
+  rowCount?: number | null
+  partitions?: number | null
 }
 
 export {

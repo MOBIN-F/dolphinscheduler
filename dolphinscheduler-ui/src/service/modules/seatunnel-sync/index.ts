@@ -83,3 +83,15 @@ export function refreshSync(taskCodes?: number[]): Promise<SyncRefreshResult> {
 export function exportSync(query: SyncQuery) {
   utils.downloadFile('seatunnel-sync/export', params(query))
 }
+
+/**
+ * The name of a SeaTunnel task from its config, e.g. mysql_orders_to_databricks_orders
+ */
+export function generateTaskName(script: string): Promise<string> {
+  return axios({
+    url: '/seatunnel-sync/task-name',
+    method: 'post',
+    headers: { 'Content-Type': 'application/json' },
+    data: JSON.stringify({ script })
+  }) as any
+}

@@ -26,6 +26,7 @@ import org.apache.dolphinscheduler.ai.schedule.ScheduleAssistant;
 import org.apache.dolphinscheduler.ai.seatunnel.agent.HttpSampleFetcher;
 import org.apache.dolphinscheduler.ai.seatunnel.agent.SeatunnelConfigAgent;
 import org.apache.dolphinscheduler.ai.seatunnel.metadata.ConnectorMetadataRepository;
+import org.apache.dolphinscheduler.ai.seatunnel.tuning.SeatunnelTuner;
 import org.apache.dolphinscheduler.ai.seatunnel.validation.HoconValidator;
 import org.apache.dolphinscheduler.ai.seatunnel.validation.SeatunnelEngineChecker;
 import org.apache.dolphinscheduler.ai.security.HostGuard;
@@ -106,6 +107,9 @@ public class AiConfiguration {
         return new SeatunnelConfigAgent(models.mainModel(), models.fastModel(), models.maxTokens(),
                 properties.getLlm().getTimeout(), metadataRepository, new HoconValidator(metadataRepository),
                 engineChecker, properties.getSeatunnel().getMaxFixAttempts(),
-                properties.getHttpSample().isEnabled() ? httpSampleFetcher : null);
+                properties.getHttpSample().isEnabled() ? httpSampleFetcher : null)
+                        .withTuner(properties.getTuning().isEnabled()
+                                ? new SeatunnelTuner(properties.getTuning().getMaxParallelism())
+                                : null);
     }
 }

@@ -31,6 +31,7 @@ import org.apache.dolphinscheduler.ai.seatunnel.lineage.Relation;
 import org.apache.dolphinscheduler.ai.seatunnel.lineage.ResolvedObject;
 import org.apache.dolphinscheduler.ai.seatunnel.lineage.SeatunnelLineage;
 import org.apache.dolphinscheduler.ai.seatunnel.lineage.SeatunnelLineageParser;
+import org.apache.dolphinscheduler.ai.seatunnel.lineage.SeatunnelTaskNamer;
 import org.apache.dolphinscheduler.ai.seatunnel.lineage.TableId;
 import org.apache.dolphinscheduler.ai.security.HostGuard;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelSyncFilters;
@@ -322,6 +323,15 @@ public class SeatunnelSyncServiceImpl extends BaseServiceImpl implements Seatunn
                     .collect(Collectors.joining(","))).append("\r\n");
         }
         return csv.toString();
+    }
+
+    @Override
+    public String taskName(String script) {
+        String name = SeatunnelTaskNamer.name(script);
+        if (name == null || name.isEmpty()) {
+            throw new ServiceException(Status.SEATUNNEL_TASK_NAME_FAILED);
+        }
+        return name;
     }
 
     @Override

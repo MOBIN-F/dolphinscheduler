@@ -20,7 +20,10 @@ package org.apache.dolphinscheduler.ai.seatunnel.agent;
 import org.apache.dolphinscheduler.ai.connection.ConnectionConfigChecker;
 import org.apache.dolphinscheduler.ai.connection.ConnectionSelection;
 import org.apache.dolphinscheduler.ai.connection.ConnectionType;
+import org.apache.dolphinscheduler.ai.connection.SinkTableChecker;
 import org.apache.dolphinscheduler.ai.seatunnel.metadata.ConnectorMetadataRepository;
+import org.apache.dolphinscheduler.ai.seatunnel.tuning.SeatunnelTuner;
+import org.apache.dolphinscheduler.ai.seatunnel.tuning.TuningItem;
 import org.apache.dolphinscheduler.ai.seatunnel.validation.HoconValidator;
 import org.apache.dolphinscheduler.ai.seatunnel.validation.SeatunnelEngineChecker;
 import org.apache.dolphinscheduler.ai.seatunnel.validation.ValidationIssue;
@@ -97,6 +100,8 @@ public class SeatunnelConfigAgent {
 
     private final String systemTemplate;
     private final String fixTemplate;
+    private final String tuneTemplate;
+    private SeatunnelTuner tuner;
     private final String goldenExamples;
 
     public SeatunnelConfigAgent(StreamingChatModel mainModel, ChatModel fastModel, int maxTokens, Duration timeout,
@@ -125,7 +130,16 @@ public class SeatunnelConfigAgent {
         this.hostGuard = httpSampleFetcher == null ? new HostGuard(List.of(), false) : httpSampleFetcher.hostGuard();
         this.systemTemplate = loadPrompt("system.md");
         this.fixTemplate = loadPrompt("fix.md");
+        this.tuneTemplate = loadPrompt("tune.md");
         this.goldenExamples = loadPrompt("golden-examples.md");
+    }
+
+    /**
+     * @param tuner the tuning rules applied to the validated configs, the tuning step is skipped when null
+     */
+    public SeatunnelConfigAgent withTuner(SeatunnelTuner tuner) {
+        this.tuner = tuner;
+        return this;
     }
 
     /**
@@ -169,14 +183,63 @@ public class SeatunnelConfigAgent {
             return;
         }
 
-        int fixAttempts = 0;
+        List<ConnectionSelection> rules = new ArrayList<>(request.connections());
+        rules.addAll(toolContext.usedConnections());
+        Validated validated = validateAndFix(config, rules, messages, toolContext, listener, steps, cancelled,
+                maxFixAttempts, 0);
+        config = validated.config();
+        ValidationResult local = validated.local();
+        ValidationResult engine = validated.engine();
+        int fixAttempts = validated.fixAttempts();
+        if (tuner != null && local.valid() && engine.valid()) {
+            Tuned tuned = tune(config, rules, messages, toolContext, listener, steps, cancelled, fixAttempts);
+            if (tuned != null) {
+                config = tuned.validated().config();
+                local = tuned.validated().local();
+                engine = tuned.validated().engine();
+                fixAttempts = tuned.validated().fixAttempts();
+                if (!tuned.notes().isEmpty()) {
+                    explanation = explanation + "\n\n" + tuned.notes();
+                }
+            }
+        }
+        // Only the config gets the real credentials back, the text shown in the chat keeps them masked
+        listener.onProposal(new SeatunnelProposal(redactor.restoreConfig(config), CredentialRedactor.mask(explanation),
+                local, engine, fixAttempts));
+        listener.onDone(CredentialRedactor.mask(explanation));
+    }
+
+    /**
+     * A validated config, after the fixes of the LLM.
+     */
+    private record Validated(String config, ValidationResult local, ValidationResult engine, int fixAttempts) {
+
+        boolean valid() {
+            return local.valid() && engine.valid();
+        }
+    }
+
+    /**
+     * A tuned config and the explanation of the changes for the user.
+     */
+    private record Tuned(Validated validated, String notes) {
+    }
+
+    /**
+     * Validate the config locally and with the engine, the LLM fixes the problems.
+     *
+     * @param maxAttempts the fixes allowed
+     * @param fixAttempts the fixes already made, counted in the result
+     */
+    private Validated validateAndFix(String config, List<ConnectionSelection> rules, List<ChatMessage> messages,
+                                     ToolContext toolContext, AgentEventListener listener, ProgressSteps steps,
+                                     BooleanSupplier cancelled, int maxAttempts, int fixAttempts) throws Exception {
+        int attempts = 0;
         ValidationResult local;
         ValidationResult engine;
         while (true) {
             listener.onStatus(AgentEventListener.STATUS_VALIDATING_LOCAL, null);
             ProgressSteps.Started localStep = steps.start(AgentStep.VALIDATE_LOCAL, Map.of());
-            List<ConnectionSelection> rules = new ArrayList<>(request.connections());
-            rules.addAll(toolContext.usedConnections());
             local = withConnectionRules(validator.validate(config), config, rules);
             localStep.end(SeatunnelTools.validationReport(local));
             engine = ValidationResult.skipped(ValidationResult.STAGE_ENGINE, "local validation failed");
@@ -189,14 +252,14 @@ public class SeatunnelConfigAgent {
                 engine = engineChecker.check(config);
                 engineStep.end(SeatunnelTools.validationReport(engine));
             }
-            if ((local.valid() && engine.valid()) || fixAttempts >= maxFixAttempts) {
+            if ((local.valid() && engine.valid()) || attempts >= maxAttempts) {
                 break;
             }
-            fixAttempts++;
-            listener.onStatus(AgentEventListener.STATUS_FIXING, String.valueOf(fixAttempts));
+            attempts++;
+            listener.onStatus(AgentEventListener.STATUS_FIXING, String.valueOf(fixAttempts + attempts));
             ValidationResult failed = local.valid() ? engine : local;
             String validation = failed.describe();
-            ProgressSteps.Started fixStep = steps.start(AgentStep.FIXING, Map.of("round", fixAttempts));
+            ProgressSteps.Started fixStep = steps.start(AgentStep.FIXING, Map.of("round", fixAttempts + attempts));
             messages.add(UserMessage.from(fixTemplate.replace("{{VALIDATION}}", validation)));
             String fixReply = runWithTools(messages, toolContext, listener, steps, false, cancelled);
             String fixedConfig = extractConfig(fixReply);
@@ -209,10 +272,57 @@ public class SeatunnelConfigAgent {
             }
             config = fixedConfig;
         }
-        // Only the config gets the real credentials back, the text shown in the chat keeps them masked
-        listener.onProposal(new SeatunnelProposal(redactor.restoreConfig(config), CredentialRedactor.mask(explanation),
-                local, engine, fixAttempts));
-        listener.onDone(CredentialRedactor.mask(explanation));
+        return new Validated(config, local, engine, fixAttempts + attempts);
+    }
+
+    /**
+     * The tuning step: the LLM applies the options given by the tuning rules, the tuned config is validated again.
+     * A tuned config failing the validation is dropped, the config before stays.
+     *
+     * @return null when nothing is tuned
+     */
+    private Tuned tune(String config, List<ConnectionSelection> rules, List<ChatMessage> messages,
+                       ToolContext toolContext, AgentEventListener listener, ProgressSteps steps,
+                       BooleanSupplier cancelled, int fixAttempts) throws Exception {
+        List<TuningItem> items = tuner.check(config, rules);
+        ProgressSteps.Started tuneStep = steps.start(AgentStep.TUNING, Map.of());
+        if (items.isEmpty()) {
+            tuneStep.end(StepReport.ok(Map.of("items", 0, "applied", 0), List.of()));
+            return null;
+        }
+        listener.onStatus(AgentEventListener.STATUS_TUNING, String.valueOf(items.size()));
+        messages.add(UserMessage.from(tuneTemplate.replace("{{TUNING}}", SeatunnelTuner.describe(items))));
+        String reply = runWithTools(messages, toolContext, listener, steps, false, cancelled);
+        String tunedConfig = extractConfig(reply);
+        List<String> details = items.stream().map(TuningItem::toString).collect(Collectors.toList());
+        if (tunedConfig == null) {
+            tuneStep.end(StepReport.warn(Map.of("items", items.size(), "applied", 0, "kept", true), details));
+            return null;
+        }
+        // One fix at most, the tuning must not cost much
+        Validated validated = validateAndFix(tunedConfig, rules, messages, toolContext, listener, steps, cancelled,
+                1, fixAttempts);
+        if (!validated.valid()) {
+            tuneStep.end(StepReport.warn(Map.of("items", items.size(), "applied", 0, "kept", true), details));
+            return null;
+        }
+        List<TuningItem> remaining = tuner.check(validated.config(), rules);
+        int applied = (int) items.stream().filter(item -> remaining.stream().noneMatch(
+                left -> left.location().equals(item.location()) && left.option().equals(item.option()))).count();
+        List<ValidationIssue> missing = remaining.stream().filter(TuningItem::required)
+                .map(item -> ValidationIssue.warning(item.location(), "tuning not applied: " + item.option() + " = "
+                        + item.value() + " (" + item.reason() + ")"))
+                .collect(Collectors.toList());
+        Validated result = validated;
+        if (!missing.isEmpty()) {
+            List<ValidationIssue> issues = new ArrayList<>(validated.local().issues());
+            issues.addAll(missing);
+            result = new Validated(validated.config(), ValidationResult.of(ValidationResult.STAGE_LOCAL, issues),
+                    validated.engine(), validated.fixAttempts());
+        }
+        Map<String, Object> report = Map.of("items", items.size(), "applied", applied);
+        tuneStep.end(missing.isEmpty() ? StepReport.ok(report, details) : StepReport.warn(report, details));
+        return new Tuned(result, removeConfig(reply).trim());
     }
 
     /**
@@ -358,11 +468,14 @@ public class SeatunnelConfigAgent {
     }
 
     /**
-     * Add the issues of the rules of the selected connections, e.g. the consumer group prefix of a Kafka cluster.
+     * Add the issues of the rules of the selected connections, e.g. the consumer group prefix of a Kafka cluster or
+     * the columns of an existing target table.
      */
     private static ValidationResult withConnectionRules(ValidationResult local, String config,
                                                         List<ConnectionSelection> connections) {
-        List<ValidationIssue> issues = ConnectionConfigChecker.check(config, connections);
+        List<ValidationIssue> issues = new ArrayList<>(ConnectionConfigChecker.check(config, connections));
+        // An existing target table decides the columns and their types
+        issues.addAll(SinkTableChecker.check(config, connections));
         if (issues.isEmpty()) {
             return local;
         }

@@ -38,6 +38,7 @@ import { NButton } from 'naive-ui'
 import ScriptHistoryPanel from './script-history/history-panel'
 import { useScriptHistory } from './script-history/use-script-history'
 import styles from './script-history/index.module.scss'
+import contextStyles from './seatunnel-ai/context-bar.module.scss'
 import type { ITaskData, EditWorkflowDefinition } from './types'
 
 interface IDetailPanel {
@@ -112,6 +113,8 @@ const NodeDetail = defineComponent({
     const renderAiChat = () => (
       <AiChatPanel
         session={seatunnelAi}
+        // The name of the task is above the chat
+        height='calc(100vh - 300px)'
         title={t('project.node.ai_seatunnel_title')}
         placeholder={t('project.node.ai_seatunnel_placeholder')}
         examples={[
@@ -122,9 +125,25 @@ const NodeDetail = defineComponent({
         header={() => (
           <SeatunnelContextBar
             context={seatunnelAi.connections}
+            session={seatunnelAi}
             readonly={!!unref(readonly)}
           />
         )}
+        welcome={
+          seatunnelAi.connections.state.connections.length
+            ? () => (
+                <ol class={contextStyles.guide}>
+                  <li>{t('project.node.ai_guide_step_1')}</li>
+                  <li>{t('project.node.ai_guide_step_2')}</li>
+                  <li>
+                    {t('project.node.ai_guide_step_3_before')}
+                    <b>{t('project.node.ai_sync_button')}</b>
+                    {t('project.node.ai_guide_step_3_after')}
+                  </li>
+                </ol>
+              )
+            : undefined
+        }
       />
     )
     const renderAiDiff = () => {
@@ -172,6 +191,17 @@ const NodeDetail = defineComponent({
         />
       ) : null)
 
+    // A generated name clears the error of the empty name
+    watch(
+      () => model.name,
+      (name) => {
+        if (model.taskType !== 'SEATUNNEL' || !name) return
+        formRef.value
+          ?.validate(undefined, (rule: { key?: string }) => rule.key === 'name')
+          .catch(() => undefined)
+      }
+    )
+
     expose(formRef)
 
     return () => (
@@ -188,6 +218,15 @@ const NodeDetail = defineComponent({
         }}
         splitPaths={splitPaths.value}
         middle={seatunnelAiEnabled.value ? renderAiChat : undefined}
+        middlePaths={['name']}
+        collapsibleSettings={
+          seatunnelAiEnabled.value
+            ? {
+                title: t('project.node.settings_title'),
+                tip: t('project.node.settings_expand_tip')
+              }
+            : undefined
+        }
         splitOverlay={
           model.taskType === 'SEATUNNEL' ? renderSplitOverlay : undefined
         }

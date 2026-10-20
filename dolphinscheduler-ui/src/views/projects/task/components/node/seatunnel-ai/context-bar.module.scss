@@ -35,10 +35,36 @@
 }
 
 .summary {
+  flex: 1 1 auto;
+  min-width: 0;
   color: #8c8c8c;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  // The full names of the topics and tables
+  word-break: break-all;
+}
+
+.header-sync {
+  flex: 0 0 auto;
+}
+
+.sync {
+  margin-top: 2px;
+}
+
+.sync-tip {
+  margin-top: 4px;
+  color: #8c8c8c;
+  text-align: center;
+}
+
+.guide {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  line-height: 24px;
+
+  b {
+    color: #2080f0;
+    font-weight: 500;
+  }
 }
 
 .body {
@@ -52,6 +78,10 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.role-wrap {
+  flex-wrap: wrap;
 }
 
 .label {
@@ -82,6 +112,57 @@
   flex: 0 0 auto;
 }
 
+// The topics and the paths: on their own line under the connection, the names are never cut
+.objects-full {
+  order: 1;
+  flex: 1 1 100% !important;
+  padding-left: 42px;
+
+  :global {
+    .n-base-selection-tags {
+      flex-wrap: wrap;
+    }
+
+    .n-tag {
+      height: auto;
+      min-height: 22px;
+      max-width: 100%;
+    }
+
+    .n-tag__content,
+    .n-base-selection-input__content {
+      white-space: normal;
+      word-break: break-all;
+      overflow: visible;
+      text-overflow: clip;
+    }
+
+    .n-base-selection-label {
+      height: auto;
+      min-height: 28px;
+    }
+  }
+}
+
+.full-menu {
+  max-width: 600px;
+
+  :global(.n-base-select-option__content) {
+    white-space: normal;
+    word-break: break-all;
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
+
+.attributes {
+  white-space: nowrap;
+
+  > * + * {
+    margin-left: 4px;
+  }
+}
+
 .clickable {
   cursor: pointer;
 }
@@ -103,6 +184,13 @@
 
 .fields {
   border-collapse: collapse;
+
+  th {
+    padding: 0 8px 4px 0;
+    text-align: left;
+    font-weight: 500;
+    color: #8c8c8c;
+  }
 
   td {
     padding: 1px 8px 1px 0;

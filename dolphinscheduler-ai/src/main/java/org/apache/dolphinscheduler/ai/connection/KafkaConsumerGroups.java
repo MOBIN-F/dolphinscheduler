@@ -50,10 +50,11 @@ public final class KafkaConsumerGroups {
     }
 
     /**
-     * @return the group of the job of the task: stable, so that renaming the task does not consume from the start
+     * @return the group of the job of the task: stable, so that renaming the task does not consume from the start,
+     *         and its own, so that the jobs do not share the partitions and the offsets of the default group
      */
     public static String ofTask(String prefix, long taskCode) {
-        return join(prefix, "ds-" + taskCode);
+        return prefix.isEmpty() ? "ds_seatunnel_" + taskCode : join(prefix, "ds-" + taskCode);
     }
 
     /**

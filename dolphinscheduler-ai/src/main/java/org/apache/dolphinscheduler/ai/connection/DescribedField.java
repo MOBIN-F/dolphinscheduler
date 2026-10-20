@@ -22,8 +22,21 @@ package org.apache.dolphinscheduler.ai.connection;
  *
  * @param type   the database type of a column, or the inferred type of a JSON field
  * @param sample a truncated sample value, the values of sensitive keys are masked
- * @param note   e.g. the inferred format of a string
+ * @param note       e.g. the inferred format of a string
+ * @param hasDefault a column which can be left out of an insert: a default value, auto increment or generated
  */
 public record DescribedField(String name, String type, boolean nullable, boolean primaryKey, String sample,
-        String note) {
+        String note, boolean hasDefault) {
+
+    public DescribedField(String name, String type, boolean nullable, boolean primaryKey, String sample,
+                          String note) {
+        this(name, type, nullable, primaryKey, sample, note, false);
+    }
+
+    /**
+     * @return a column of a table which must be written: not null, without a default value
+     */
+    public boolean required() {
+        return !nullable && !hasDefault;
+    }
 }

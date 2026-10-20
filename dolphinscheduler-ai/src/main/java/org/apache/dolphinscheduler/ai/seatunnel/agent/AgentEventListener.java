@@ -27,6 +27,7 @@ public interface AgentEventListener {
     String STATUS_VALIDATING_LOCAL = "validating_local";
     String STATUS_VALIDATING_ENGINE = "validating_engine";
     String STATUS_FIXING = "fixing";
+    String STATUS_TUNING = "tuning";
     String STATUS_HTTP_SAMPLE = "http_sample";
     String STATUS_LIST_CONNECTIONS = "list_connections";
     String STATUS_BROWSE = "browse";

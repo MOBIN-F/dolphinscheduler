@@ -80,7 +80,8 @@ public final class ConnectionConfigChecker {
                             + prefix + "' followed by a suffix, not the prefix alone: use " + expected(selection)));
                 } else if (selection.consumerGroup() != null && !selection.consumerGroup().isEmpty()
                         && !group.equals(selection.consumerGroup())) {
-                    issues.add(ValidationIssue.warning(location, "consumer.group of the task should be '"
+                    // Another group would consume from the latest messages and lose the committed offsets
+                    issues.add(ValidationIssue.error(location, "consumer.group of the task must be '"
                             + selection.consumerGroup() + "'"));
                 }
             }

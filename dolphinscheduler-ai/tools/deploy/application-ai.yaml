@@ -39,6 +39,14 @@ ai:
     # The jar of the Databricks JDBC driver, to test and browse the Databricks connections (loaded in its own class
     # loader), e.g. /opt/dolphinscheduler/databricks/databricks-jdbc-3.4.3.jar
     databricks-driver: ""
+  # The tuning step of the SeaTunnel assistant: after the validation, the generated config gets the options of the
+  # tuning rules (upsert by the primary key of the target table, the own consumer group of the task, batched inserts,
+  # the parallelism after the partitions of the topic or the size of the table)
+  tuning:
+    enabled: true
+    # The parallelism given to the large tables and the topics with many partitions, after the size of the
+    # SeaTunnel cluster
+    max-parallelism: 8
   # Personal data in the sampled messages: the AI only gets the format, the page shows it masked
   sensitive:
     # Field name keywords in addition to the built-in ones (phone, email, id_card, name, age, address, ...)

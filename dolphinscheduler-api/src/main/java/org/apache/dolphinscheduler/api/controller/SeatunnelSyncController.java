@@ -22,6 +22,7 @@ import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelSyncQueryRequest;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelSyncRefreshResult;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelSyncRelationVO;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelSyncSummary;
+import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelTaskNameRequest;
 import org.apache.dolphinscheduler.api.service.seatunnel.SeatunnelSyncService;
 import org.apache.dolphinscheduler.api.utils.PageInfo;
 import org.apache.dolphinscheduler.api.utils.Result;
@@ -40,6 +41,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -108,5 +110,13 @@ public class SeatunnelSyncController extends BaseController {
     public Result<SeatunnelSyncRefreshResult> refresh(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
                                                       @RequestParam(value = "taskCodes", required = false) List<Long> taskCodes) {
         return Result.success(syncService.refresh(loginUser, taskCodes));
+    }
+
+    @Operation(summary = "seatunnelTaskName", description = "SEATUNNEL_TASK_NAME_NOTES")
+    @PostMapping(value = "/task-name", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.OK)
+    public Result<String> taskName(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+                                   @RequestBody SeatunnelTaskNameRequest request) {
+        return Result.success(syncService.taskName(request.getScript()));
     }
 }

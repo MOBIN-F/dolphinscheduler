@@ -49,6 +49,8 @@ public class AiProperties {
 
     private final Sensitive sensitive = new Sensitive();
 
+    private final Tuning tuning = new Tuning();
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -83,6 +85,10 @@ public class AiProperties {
 
     public Sensitive getSensitive() {
         return sensitive;
+    }
+
+    public Tuning getTuning() {
+        return tuning;
     }
 
     /**
@@ -365,6 +371,37 @@ public class AiProperties {
 
         public void setFieldKeywords(List<String> fieldKeywords) {
             this.fieldKeywords = fieldKeywords;
+        }
+    }
+
+    /**
+     * The tuning step of the SeaTunnel assistant: the options of the generated config which matter for the
+     * performance and the reliability of the job, e.g. the upsert by primary key, the parallelism.
+     */
+    public static class Tuning {
+
+        private boolean enabled = true;
+
+        /**
+         * The parallelism given to the large tables and the topics with many partitions, after the size of the
+         * SeaTunnel cluster.
+         */
+        private int maxParallelism = 8;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getMaxParallelism() {
+            return maxParallelism;
+        }
+
+        public void setMaxParallelism(int maxParallelism) {
+            this.maxParallelism = maxParallelism;
         }
     }
 }

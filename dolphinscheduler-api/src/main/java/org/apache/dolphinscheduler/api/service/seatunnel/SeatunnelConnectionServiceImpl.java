@@ -324,10 +324,10 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
                     (connection.param("basic_username") + ":" + connection.secret("basic_password"))
                             .getBytes(StandardCharsets.UTF_8)));
         }
-        // The job of the task consumes with its own group: the authorized prefix and the task code
+        // The job of the task consumes with its own group: the authorized prefix, if any, and the task code
         String prefix = KafkaConsumerGroups.prefix(connection);
         String consumerGroup = role == ConnectionType.Role.SOURCE && connection.type() == ConnectionType.KAFKA
-                && !prefix.isEmpty() && taskCode != null && taskCode > 0
+                && taskCode != null && taskCode > 0
                         ? KafkaConsumerGroups.ofTask(prefix, taskCode)
                         : null;
         selections.add(new ConnectionSelection(role, masked(connection), objects, request.getNewTable(),
@@ -613,11 +613,13 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
         List<DescribedField> fields = new ArrayList<>();
         if (described.getFields() != null) {
             described.getFields().forEach(field -> fields.add(new DescribedField(field.getName(), field.getType(),
-                    field.isNullable(), field.isPrimaryKey(), field.getSample(), field.getNote())));
+                    field.isNullable(), field.isPrimaryKey(), field.getSample(), field.getNote(),
+                    field.isHasDefault())));
         }
         // The raw samples stay in the browser
         return new ObjectDescription(described.getObject(), described.getFormat(), fields,
-                described.getRecordPath(), described.getNote(), Collections.emptyList());
+                described.getRecordPath(), described.getNote(), Collections.emptyList(), described.getRowCount(),
+                described.getPartitions());
     }
 
     private List<SeatunnelConnectionVO> toVOs(List<SeatunnelConnection> connections) {

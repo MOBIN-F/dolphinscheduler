@@ -21,6 +21,9 @@ import org.apache.dolphinscheduler.ai.config.AiProperties;
 import org.apache.dolphinscheduler.ai.connection.ConnectionType;
 import org.apache.dolphinscheduler.ai.connection.SeatunnelConnection;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Collections;
 import java.util.HashMap;
@@ -28,6 +31,7 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 public class JdbcConnectionBrowserTest {
 
@@ -53,5 +57,44 @@ public class JdbcConnectionBrowserTest {
         SQLException notFound = Assertions.assertThrows(SQLException.class,
                 () -> new JdbcConnectionBrowser(properties).test(databricks()));
         Assertions.assertTrue(notFound.getMessage().contains("is not found"), notFound.getMessage());
+    }
+
+    @Test
+    public void testHasDefault() throws SQLException {
+        ResultSet plain = Mockito.mock(ResultSet.class);
+        Mockito.when(plain.getString("IS_AUTOINCREMENT")).thenReturn("NO");
+        Assertions.assertFalse(JdbcConnectionBrowser.hasDefault(plain));
+
+        ResultSet withDefault = Mockito.mock(ResultSet.class);
+        Mockito.when(withDefault.getString("COLUMN_DEF")).thenReturn("0");
+        Assertions.assertTrue(JdbcConnectionBrowser.hasDefault(withDefault));
+
+        ResultSet autoIncrement = Mockito.mock(ResultSet.class);
+        Mockito.when(autoIncrement.getString("IS_AUTOINCREMENT")).thenReturn("YES");
+        Assertions.assertTrue(JdbcConnectionBrowser.hasDefault(autoIncrement));
+
+        // A driver without the column
+        ResultSet old = Mockito.mock(ResultSet.class);
+        Mockito.when(old.getString("IS_GENERATEDCOLUMN")).thenThrow(new SQLException("no column"));
+        Assertions.assertFalse(JdbcConnectionBrowser.hasDefault(old));
+    }
+
+    @Test
+    public void testRowCount() throws SQLException {
+        Connection jdbc = Mockito.mock(Connection.class);
+        PreparedStatement statement = Mockito.mock(PreparedStatement.class);
+        ResultSet rows = Mockito.mock(ResultSet.class);
+        Mockito.when(jdbc.prepareStatement(Mockito.anyString())).thenReturn(statement);
+        Mockito.when(statement.executeQuery()).thenReturn(rows);
+        Mockito.when(rows.next()).thenReturn(true);
+        Mockito.when(rows.getLong(1)).thenReturn(1200L);
+        Assertions.assertEquals(1200L, JdbcConnectionBrowser.rowCount(ConnectionType.MYSQL, jdbc, "dw", "orders"));
+        // Never analyzed by PostgreSQL
+        Mockito.when(rows.getLong(1)).thenReturn(-1L);
+        Assertions.assertNull(JdbcConnectionBrowser.rowCount(ConnectionType.POSTGRESQL, jdbc, "public", "orders"));
+        // No permission on the statistics, or not supported
+        Mockito.when(jdbc.prepareStatement(Mockito.anyString())).thenThrow(new SQLException("denied"));
+        Assertions.assertNull(JdbcConnectionBrowser.rowCount(ConnectionType.MYSQL, jdbc, "dw", "orders"));
+        Assertions.assertNull(JdbcConnectionBrowser.rowCount(ConnectionType.DATABRICKS, jdbc, "s", "t"));
     }
 }
