@@ -17,6 +17,8 @@
 
 import { defineComponent } from 'vue'
 import { useThemeStore } from '@/store/theme/theme'
+import logoDark from '@/assets/images/logo-dark.svg'
+import logoLight from '@/assets/images/logo-light.svg'
 import styles from './index.module.scss'
 
 const Logo = defineComponent({
@@ -27,13 +29,16 @@ const Logo = defineComponent({
     return { themeStore }
   },
   render() {
+    // An image of its own size, kept when the navigation bar is narrow
     return (
-      <div
-        class={[
-          styles.logo,
-          styles[`logo-${this.themeStore.darkTheme ? 'dark' : 'light'}`]
-        ]}
-      />
+      <div class={styles.logo}>
+        <img
+          src={this.themeStore.darkTheme ? logoDark : logoLight}
+          alt='DataNexus'
+          width={180}
+          height={46}
+        />
+      </div>
     )
   }
 })

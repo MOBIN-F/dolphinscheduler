@@ -24,6 +24,7 @@ import {
   withKeys
 } from 'vue'
 import styles from './index.module.scss'
+import logoLight from '@/assets/images/logo-light.svg'
 import {
   NInput,
   NButton,
@@ -170,7 +171,13 @@ const login = defineComponent({
           ]}
         >
           <div class={styles.logo}>
-            <div class={styles['logo-img']} />
+            <img
+              class={styles['logo-img']}
+              src={logoLight}
+              alt='DataNexus'
+              width={180}
+              height={46}
+            />
           </div>
           {!showLoginForm && this.oidcProviders.length > 0 && (
             <div class={styles['login-tips']}>

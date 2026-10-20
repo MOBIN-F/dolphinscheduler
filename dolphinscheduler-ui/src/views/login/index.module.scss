@@ -43,10 +43,12 @@
       padding-top: 30px;
 
       .logo-img {
-        width: 280px;
-        height: 60px;
-        background: url('../../assets/images/logo-light.svg') 50% no-repeat;
-        margin: 0 auto;
+        display: block;
+        flex: 0 0 auto;
+        width: 180px;
+        height: 46px;
+        // The height of the former 280 x 60 box
+        margin: 7px auto;
       }
     }
 

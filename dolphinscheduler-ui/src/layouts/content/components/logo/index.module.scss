@@ -16,15 +16,16 @@
  */
 
 .logo {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
   width: 180px;
   height: 100%;
   margin-left: 12px;
-}
 
-.logo-dark {
-  background: url('../../../../assets/images/logo-dark.svg') 100% no-repeat;
-}
-
-.logo-light {
-  background: url('../../../../assets/images/logo-light.svg') 100% no-repeat;
+  img {
+    display: block;
+    width: 180px;
+    height: 46px;
+  }
 }
