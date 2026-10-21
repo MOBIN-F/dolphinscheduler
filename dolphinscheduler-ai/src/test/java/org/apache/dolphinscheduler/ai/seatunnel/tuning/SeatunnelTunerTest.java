@@ -17,6 +17,7 @@
 
 package org.apache.dolphinscheduler.ai.seatunnel.tuning;
 
+import org.apache.dolphinscheduler.ai.connection.CdcSource;
 import org.apache.dolphinscheduler.ai.connection.ConnectionSelection;
 import org.apache.dolphinscheduler.ai.connection.ConnectionType;
 import org.apache.dolphinscheduler.ai.connection.ConnectionType.Role;
@@ -182,5 +183,105 @@ public class SeatunnelTunerTest {
                 .collect(Collectors.toList()));
         // Required without a checkpoint interval
         Assertions.assertTrue(items.get(0).required());
+    }
+
+    private static ConnectionSelection keyedKafka() {
+        return new ConnectionSelection(Role.SOURCE, KAFKA, List.of("orders"), null, null, null,
+                List.of(new ObjectDescription("orders", "json", List.of(
+                        new DescribedField("order_id", "string", false, true, "", ""),
+                        new DescribedField("amount", "double", true, false, "", "")), null, "", List.of(), null, 1L)),
+                "ds_seatunnel_42");
+    }
+
+    @Test
+    public void testSourceKeys() {
+        ConnectionSelection newTable = new ConnectionSelection(Role.SINK, MYSQL, List.of(), "dw.orders_new", null,
+                null, List.of());
+        String config = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000 }\n"
+                + "source {\n" + TUNED_KAFKA.replace("id = int", "order_id = string, amount = double") + "}\n"
+                + "sink {\n" + TUNED_SINK.replace("table = \"orders\"", "table = \"orders_new\"")
+                        .replace("    primary_keys = [\"id\"]\n", "")
+                + "}";
+        List<String> options = options(config, keyedKafka(), newTable);
+        Assertions.assertEquals(List.of("source.Kafka schema.primaryKey = { name = \"pk\", columnNames = "
+                + "[\"order_id\"] }",
+                "source.Kafka schema.columns = [{ name = \"order_id\", type = \"string\", columnLength = 255, "
+                        + "nullable = false }, <the other fields as { name, type }>] instead of schema.fields",
+                "sink.Jdbc primary_keys = [\"order_id\"]"), options);
+        // The string key with a length
+        String keyed = config.replace("fields { order_id = string, amount = double }",
+                "columns = [{ name = order_id, type = string, columnLength = 255, nullable = false }, "
+                        + "{ name = amount, type = double }], primaryKey { name = pk, columnNames = [order_id] }")
+                .replace("table = \"orders_new\"", "table = \"orders_new\"\n    primary_keys = [\"order_id\"]");
+        Assertions.assertEquals(List.of(), options(keyed, keyedKafka(), newTable));
+        Assertions.assertEquals(1, options(keyed.replace(", columnLength = 255", ""), keyedKafka(), newTable).size());
+        // A numeric key keeps the fields
+        String numeric = config.replace("order_id = string", "order_id = bigint").replace(
+                "fields { order_id = bigint, amount = double }",
+                "fields { order_id = bigint, amount = double }, primaryKey { name = pk, columnNames = [order_id] }")
+                .replace("table = \"orders_new\"", "table = \"orders_new\"\n    primary_keys = [\"order_id\"]");
+        Assertions.assertEquals(List.of(), options(numeric, keyedKafka(), newTable));
+        // An existing table keeps its key, the key of the source is not used
+        Assertions.assertEquals(List.of("sink.Jdbc primary_keys = [\"id\"]"),
+                options(config.replace("orders_new", "orders"), keyedKafka(), sink(true)));
+        // A Kafka sink is partitioned by the key
+        String kafkaSink = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000 }\n"
+                + "source {\n" + TUNED_KAFKA + "}\nsink { Kafka { bootstrap.servers = \"k2:9092\", topic = out } }";
+        Assertions.assertEquals(List.of("sink.Kafka partition_key_fields = [\"order_id\"]"),
+                options(kafkaSink, keyedKafka()));
+    }
+
+    private static ConnectionSelection cdcSource(CdcSource.Mode mode) {
+        return new ConnectionSelection(Role.SOURCE, MYSQL, List.of("shop.orders"), null, null, null,
+                List.of(new ObjectDescription("shop.orders", "table", List.of(
+                        new DescribedField("id", "INT", false, true, "", "")), null, "", List.of(), 2_000_000L, null)),
+                null, new CdcSource(mode, 7L, "Asia/Shanghai"));
+    }
+
+    @Test
+    public void testCdcSource() {
+        String sink = "sink {\n" + TUNED_SINK.replace("table = \"orders\"", "table = \"orders_copy\"")
+                .replace("    primary_keys = [\"id\"]\n", "") + "}";
+        String config = "env { job.mode = \"BATCH\" }\n"
+                + "source { MySQL-CDC { base-url = \"jdbc:mysql://db:3306/shop\", table-names = [\"shop.orders\"], "
+                + "startup.mode = latest, stop.mode = latest } }\n" + sink;
+        List<String> options = options(config, cdcSource(CdcSource.Mode.INITIAL));
+        for (String expected : List.of("env job.mode = \"STREAMING\"",
+                "source.MySQL-CDC startup.mode = \"initial\"", "source.MySQL-CDC stop.mode = \"never\"",
+                "source.MySQL-CDC server-id = \"100112-100127\"",
+                "source.MySQL-CDC server-time-zone = \"Asia/Shanghai\"", "sink.Jdbc primary_keys = [\"id\"]",
+                "source.MySQL-CDC snapshot.split.size = 50000", "env parallelism = 4")) {
+            Assertions.assertTrue(options.contains(expected), expected + " not in " + options);
+        }
+        // Tuned
+        String tuned = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000, parallelism = 4 }\n"
+                + "source { MySQL-CDC { base-url = \"jdbc:mysql://db:3306/shop\", table-names = [\"shop.orders\"], "
+                + "startup.mode = initial, server-id = \"100112-100127\", server-time-zone = \"Asia/Shanghai\", "
+                + "snapshot.split.size = 50000 } }\n"
+                + sink.replace("table = \"orders_copy\"", "table = \"orders_copy\"\n    primary_keys = [\"id\"]");
+        Assertions.assertEquals(List.of(), options(tuned, cdcSource(CdcSource.Mode.INITIAL)));
+        // The changes only start from the latest position
+        Assertions.assertTrue(options(tuned, cdcSource(CdcSource.Mode.INCREMENTAL))
+                .contains("source.MySQL-CDC startup.mode = \"latest\""));
+        // The existing rows only: a batch job
+        String streamingCopy = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000 }\n"
+                + "source { Jdbc { url = \"" + TUNED_SOURCE_URL + "\", table_path = \"shop.orders\", "
+                + "fetch_size = 10000, parallelism = 4, split.size = 50000 } }\n"
+                + sink.replace("table = \"orders_copy\"", "table = \"orders_copy\"\n    primary_keys = [\"id\"]");
+        Assertions.assertEquals(List.of("env job.mode = \"BATCH\""),
+                options(streamingCopy, cdcSource(CdcSource.Mode.SNAPSHOT)));
+    }
+
+    @Test
+    public void testPostgresCdcSource() {
+        String config = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000 }\n"
+                + "source { Postgres-CDC { base-url = \"jdbc:postgresql://pg:5432/dw\", "
+                + "table-names = [\"dw.public.orders\"], startup.mode = initial } }\nsink { Console {} }";
+        SeatunnelConnection pg = new SeatunnelConnection("pg", "PG", ConnectionType.POSTGRESQL,
+                Map.of("host", "pg", "port", "5432", "database", "dw", "username", "u"), Map.of("password", "p"));
+        ConnectionSelection source = new ConnectionSelection(Role.SOURCE, pg, List.of("public.orders"), null, null,
+                null, List.of(), null, new CdcSource(CdcSource.Mode.INITIAL, 7L, "Asia/Shanghai"));
+        Assertions.assertEquals(List.of("source.Postgres-CDC slot.name = \"ds_seatunnel_7\"",
+                "source.Postgres-CDC decoding.plugin.name = \"pgoutput\""), options(config, source));
     }
 }

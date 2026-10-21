@@ -19,6 +19,9 @@ import { computed, defineComponent, PropType, reactive, ref } from 'vue'
 import {
   NButton,
   NCheckbox,
+  NRadioButton,
+  NRadioGroup,
+  NTooltip,
   NIcon,
   NInput,
   NPopover,
@@ -31,10 +34,12 @@ import { useI18n } from 'vue-i18n'
 import { browseConnection } from '@/service/modules/seatunnel-connections'
 import type {
   BrowseNode,
+  CdcMode,
   ConnectionRole,
   DescribedField,
   ObjectDescription
 } from '@/service/modules/seatunnel-connections/types'
+import { describedFieldNames } from './use-connection-context'
 import type { ConnectionContext } from './use-connection-context'
 import type { AiSession } from '@/components/ai-assistant/use-ai-session'
 import styles from './context-bar.module.scss'
@@ -572,13 +577,128 @@ export default defineComponent({
       )
     }
 
+    const CDC_MODES: CdcMode[] = ['INITIAL', 'INCREMENTAL', 'SNAPSHOT']
+
+    /**
+     * The prerequisites of CDC on the database: one tag when they are met, one tag per problem otherwise
+     */
+    const renderCdcChecks = (role: ConnectionRole) => {
+      const item = props.context.selection(role)
+      if (item.cdcChecking) return <NSpin size={14} />
+      const problems = item.cdcChecks.filter((check) => check.level !== 'ok')
+      if (!item.cdcChecks.length) return null
+      if (!problems.length) {
+        return (
+          <NTag size='small' type='success' bordered={false}>
+            {t('project.node.ai_cdc_checks_ok')}
+          </NTag>
+        )
+      }
+      return problems.map((check) => (
+        <NPopover trigger='hover' style={{ maxWidth: '520px' }}>
+          {{
+            trigger: () => (
+              <NTag
+                size='small'
+                type={check.level === 'error' ? 'error' : 'warning'}
+                bordered={false}
+                class={styles.clickable}
+              >
+                {(check.level === 'error' ? '✗ ' : '⚠ ') +
+                  t('project.node.ai_cdc_check_' + check.item, {
+                    value: check.value
+                  })}
+              </NTag>
+            ),
+            default: () => (
+              <div>
+                <div>
+                  {t('project.node.ai_cdc_check_' + check.item + '_tip', {
+                    value: check.value
+                  })}
+                </div>
+                {check.hint && <pre class={styles.samples}>{check.hint}</pre>}
+              </div>
+            )
+          }}
+        </NPopover>
+      ))
+    }
+
+    const renderCdc = (role: ConnectionRole) => {
+      const item = props.context.selection(role)
+      return (
+        <div class={styles.cdc}>
+          <span class={styles['keys-label']}>
+            {t('project.node.ai_cdc_read')}
+          </span>
+          <NRadioGroup
+            size='small'
+            disabled={props.readonly}
+            value={item.cdcMode ? 'CDC' : 'JDBC'}
+            onUpdateValue={(value: string) =>
+              props.context.setCdcMode(role, value === 'CDC' ? 'INITIAL' : null)
+            }
+          >
+            <NRadioButton value='JDBC'>
+              {t('project.node.ai_cdc_jdbc')}
+            </NRadioButton>
+            <NRadioButton value='CDC'>
+              {t('project.node.ai_cdc_cdc')}
+            </NRadioButton>
+          </NRadioGroup>
+          {item.cdcMode && (
+            <NRadioGroup
+              size='small'
+              disabled={props.readonly}
+              value={item.cdcMode}
+              onUpdateValue={(value: CdcMode) =>
+                props.context.setCdcMode(role, value)
+              }
+            >
+              {CDC_MODES.map((mode) => (
+                <NTooltip>
+                  {{
+                    trigger: () => (
+                      <NRadioButton value={mode}>
+                        {t('project.node.ai_cdc_mode_' + mode.toLowerCase())}
+                      </NRadioButton>
+                    ),
+                    default: () =>
+                      t(
+                        'project.node.ai_cdc_mode_' +
+                          mode.toLowerCase() +
+                          '_tip'
+                      )
+                  }}
+                </NTooltip>
+              ))}
+            </NRadioGroup>
+          )}
+          {item.cdcMode && item.cdcMode !== 'SNAPSHOT' && renderCdcChecks(role)}
+        </div>
+      )
+    }
+
     const renderRole = (role: ConnectionRole) => {
       const item = props.context.selection(role)
       const type = props.context.typeOf(item.connectionKey)
       // The topics and the paths take a line of their own
       const fullObjects = type?.objectKind === 'topic' || type?.type === 'HTTP'
+      // The read by change data capture of a MySQL or PostgreSQL source
+      const cdc = role === 'SOURCE' && !!type?.cdc && !!item.connectionKey
+      // The key of the rows, once the fields of the source are known
+      const fieldNames =
+        role === 'SOURCE' && !item.describing
+          ? describedFieldNames(item.descriptions)
+          : []
       return (
-        <div class={[styles.role, fullObjects && styles['role-wrap']]}>
+        <div
+          class={[
+            styles.role,
+            (fullObjects || fieldNames.length > 0 || cdc) && styles['role-wrap']
+          ]}
+        >
           <span class={styles.label}>{roleLabel(role)}</span>
           <NSelect
             class={styles.connection}
@@ -604,6 +724,30 @@ export default defineComponent({
             )}
           {type?.type === 'S3' && renderS3(role)}
           <span class={styles.status}>{renderStatus(role)}</span>
+          {fieldNames.length > 0 && (
+            <div class={styles.keys}>
+              <span class={styles['keys-label']}>
+                {t('project.node.ai_context_keys')}
+              </span>
+              <NSelect
+                size='small'
+                multiple
+                filterable
+                clearable
+                disabled={props.readonly}
+                placeholder={t('project.node.ai_context_keys_placeholder')}
+                value={item.keyFields}
+                options={fieldNames.map((name) => ({
+                  label: name,
+                  value: name
+                }))}
+                onUpdateValue={(keys: string[]) =>
+                  props.context.setKeyFields(role, keys)
+                }
+              />
+            </div>
+          )}
+          {cdc && renderCdc(role)}
         </div>
       )
     }

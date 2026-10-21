@@ -222,6 +222,17 @@ public final class SinkTableChecker {
 
     private static List<Field> sourceFields(Plugin source, List<ObjectDescription> sourceTables) {
         Config config = source.config();
+        if (config.hasPath("schema.columns")) {
+            try {
+                List<Field> fields = new ArrayList<>();
+                for (Config column : config.getConfigList("schema.columns")) {
+                    fields.add(new Field(string(column, "name"), string(column, "type")));
+                }
+                return fields.stream().anyMatch(field -> field.name() == null) ? null : fields;
+            } catch (ConfigException e) {
+                return null;
+            }
+        }
         if (config.hasPath("schema.fields")) {
             try {
                 ConfigObject object = config.getObject("schema.fields");

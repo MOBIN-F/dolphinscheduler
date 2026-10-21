@@ -13,6 +13,8 @@ ai:
     timeout: 120s
     max-tokens: 8192
   seatunnel:
+    # The time zone of the MySQL servers for the temporal values read by MySQL-CDC (server-time-zone)
+    cdc-server-time-zone: Asia/Shanghai
     version: 2.3.13
     # SeaTunnel installation on the api server machine, enables the engine validation
     home: /opt/seatunnel-2.3.13

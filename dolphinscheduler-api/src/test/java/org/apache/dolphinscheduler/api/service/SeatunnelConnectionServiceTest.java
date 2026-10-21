@@ -305,6 +305,37 @@ public class SeatunnelConnectionServiceTest {
     }
 
     @Test
+    public void testCdcSource() {
+        saved("shop", "MYSQL", "{\"host\":\"m\",\"port\":\"3306\",\"database\":\"shop\",\"username\":\"cdc\"}",
+                Collections.singletonMap("password", "pw"));
+        ConnectionSelectionRequest source = new ConnectionSelectionRequest();
+        source.setConnectionKey("shop");
+        source.setObjects(Collections.singletonList("shop.orders"));
+        source.setCdcMode("INITIAL");
+        source.setDescriptions(
+                Collections.singletonList(new org.apache.dolphinscheduler.api.dto.seatunnel.DescribedObject()));
+        ConnectionContextRequest context = new ConnectionContextRequest();
+        context.setSource(source);
+        ConnectionSelection selection = service.resolve(admin, context, 42L).getSelections().get(0);
+        Assertions.assertEquals("MySQL-CDC", selection.connector());
+        Assertions.assertEquals("Asia/Shanghai", selection.cdc().serverTimeZone());
+        Assertions.assertEquals(42L, selection.cdc().taskCode());
+        Assertions.assertTrue(selection.toPrompt().contains("server-id = \"100672-100687\""), selection.toPrompt());
+        // A Jdbc read without the mode, and no CDC for a sink
+        source.setCdcMode(null);
+        Assertions.assertEquals("Jdbc", service.resolve(admin, context, 42L).getSelections().get(0).connector());
+        source.setCdcMode("INITIAL");
+        ConnectionContextRequest sink = new ConnectionContextRequest();
+        sink.setSink(source);
+        Assertions.assertNull(service.resolve(admin, sink, 42L).getSelections().get(0).cdc());
+        // The types tell which ones have CDC
+        Assertions.assertEquals(true, service.types().stream().filter(type -> "MYSQL".equals(type.get("type")))
+                .findFirst().get().get("cdc"));
+        Assertions.assertEquals(false, service.types().stream().filter(type -> "KAFKA".equals(type.get("type")))
+                .findFirst().get().get("cdc"));
+    }
+
+    @Test
     public void testToolBackend() throws Exception {
         saved("pg_dw", "POSTGRESQL", "{\"host\":\"pg\"}", Collections.singletonMap("password", "S3cret!"));
         when(connectionUserDao.queryConnectionIdsByUserId(2)).thenReturn(Collections.emptyList());

@@ -39,13 +39,20 @@ import java.util.stream.Collectors;
  * @param descriptions the fields of the selected objects
  * @param consumerGroup the consumer group of the job of a Kafka source, e.g. the prefix with the task code; null when
  *                      the task is not known, the LLM adds a suffix to the prefix
+ * @param cdc          a MySQL or PostgreSQL source read by change data capture, null for a Jdbc read
  */
 public record ConnectionSelection(Role role, SeatunnelConnection connection, List<String> objects, String newTable,
-        String path, String fileFormat, List<ObjectDescription> descriptions, String consumerGroup) {
+        String path, String fileFormat, List<ObjectDescription> descriptions, String consumerGroup, CdcSource cdc) {
 
     public ConnectionSelection(Role role, SeatunnelConnection connection, List<String> objects, String newTable,
                                String path, String fileFormat, List<ObjectDescription> descriptions) {
-        this(role, connection, objects, newTable, path, fileFormat, descriptions, null);
+        this(role, connection, objects, newTable, path, fileFormat, descriptions, null, null);
+    }
+
+    public ConnectionSelection(Role role, SeatunnelConnection connection, List<String> objects, String newTable,
+                               String path, String fileFormat, List<ObjectDescription> descriptions,
+                               String consumerGroup) {
+        this(role, connection, objects, newTable, path, fileFormat, descriptions, consumerGroup, null);
     }
 
     static final int FETCH_SIZE = 10000;
@@ -55,6 +62,21 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
     public ConnectionSelection {
         objects = objects == null ? List.of() : List.copyOf(objects);
         descriptions = descriptions == null ? List.of() : List.copyOf(descriptions);
+        // Change data capture for the sources of MySQL and PostgreSQL only
+        if (cdc != null && (role != Role.SOURCE || !supportsCdc(connection.type()))) {
+            cdc = null;
+        }
+    }
+
+    public static boolean supportsCdc(ConnectionType type) {
+        return type == ConnectionType.MYSQL || type == ConnectionType.POSTGRESQL;
+    }
+
+    /**
+     * @return whether the job reads the changes with MySQL-CDC or Postgres-CDC
+     */
+    public boolean capturesChanges() {
+        return cdc != null && cdc.capturesChanges();
     }
 
     /**
@@ -112,6 +134,12 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                             + " tables can not be created by the job: give the user the CREATE TABLE statement to "
                             + "run first.\n");
         }
+        if (role == Role.SOURCE && !keyFields().isEmpty()) {
+            text.append(sourceKeyRules(keyFields()));
+        }
+        if (cdc != null) {
+            text.append(cdcRules());
+        }
         if (writesExistingTable()) {
             text.append(existingTableRules());
             if (!descriptions.isEmpty()) {
@@ -147,6 +175,56 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                 + "say so in the explanation, never invent a value.\n"
                 + "- Keep the table and its data: never schema_save_mode = \"RECREATE_SCHEMA\" or data_save_mode = "
                 + "\"DROP_DATA\".\n";
+    }
+
+    /**
+     * @return the fields identifying a row of the source: chosen by the user, or the primary key of the table
+     */
+    public List<String> keyFields() {
+        if (role != Role.SOURCE) {
+            return List.of();
+        }
+        return descriptions.stream().flatMap(description -> description.fields().stream())
+                .filter(DescribedField::primaryKey).map(DescribedField::name).distinct().collect(Collectors.toList());
+    }
+
+    private String cdcRules() {
+        if (!cdc.capturesChanges()) {
+            return "The user wants the existing rows only (a full copy): a BATCH job reading the tables with this Jdbc "
+                    + "block, `table_path` for one table, `table_list = [{ table_path = ... }, ...]` for several, so "
+                    + "that the job ends after the copy.\n";
+        }
+        String plugin = connector();
+        return "The tables are read by change data capture with " + plugin + " (" + (cdc.mode() == CdcSource.Mode.INITIAL
+                ? "the existing rows, then the changes"
+                : "the changes from now on, not the existing rows")
+                + "): job.mode = \"STREAMING\" with checkpoint.interval; keep startup.mode, "
+                + (connection.type() == ConnectionType.MYSQL ? "server-id and server-time-zone" : "slot.name")
+                + " of the block as they are, no stop.mode. The rows carry inserts, updates and deletes: a JDBC sink "
+                + "needs primary_keys (the key of the table) so that the updates and the deletes are applied, a Kafka "
+                + "sink keeps the kind of change with format = \"debezium_json\". Several tables into tables of the "
+                + "same name: the sink table is \"${table_name}\". Never query or table_path in a CDC source."
+                + (connection.type() == ConnectionType.POSTGRESQL
+                        ? " Tell the user that the replication slot stays when the job stops: when the task is retired, "
+                                + "drop it with SELECT pg_drop_replication_slot('" + (cdc.slotName() == null
+                                        ? "<slot>"
+                                        : cdc.slotName())
+                                + "'), otherwise PostgreSQL keeps the WAL for it."
+                        : "")
+                + "\n";
+    }
+
+    static String sourceKeyRules(List<String> keys) {
+        String list = keys.stream().map(key -> "\"" + key + "\"").collect(Collectors.joining(", "));
+        return "The key of the source rows is " + keys + " (chosen by the user or the primary key of the table): "
+                + "a new target table is created with this primary key (for a Kafka / Http / WebSocket source add "
+                + "`primaryKey { name = \"pk\", columnNames = [" + list + "] }` to its `schema`; a string key column "
+                + "must have a length, otherwise the table gets a TEXT key which MySQL rejects: write that schema with "
+                + "`columns = [{ name = ..., type = \"string\", columnLength = 255, nullable = false }, ...]` "
+                + "listing every field instead of `fields`; a numeric key keeps `fields`) "
+                + "and the sink sets primary_keys = [" + list + "] (with the names after a rename) so that the rows are "
+                + "updated by key; a Kafka sink sets partition_key_fields = [" + list + "] so that the messages of a key "
+                + "keep their order. An existing target table with a primary key keeps its own key.\n";
     }
 
     /**
@@ -189,8 +267,9 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
             case KAFKA:
                 return "Kafka";
             case MYSQL:
+                return capturesChanges() ? "MySQL-CDC" : "Jdbc";
             case POSTGRESQL:
-                return "Jdbc";
+                return capturesChanges() ? "Postgres-CDC" : "Jdbc";
             case CLICKHOUSE:
                 return "Clickhouse";
             case DATABRICKS:
@@ -212,7 +291,7 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                 return kafkaOptions();
             case MYSQL:
             case POSTGRESQL:
-                return jdbcOptions();
+                return capturesChanges() ? cdcOptions() : jdbcOptions();
             case CLICKHOUSE:
                 return clickhouseOptions();
             case DATABRICKS:
@@ -296,6 +375,60 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
             lines.add("fetch_size = " + FETCH_SIZE);
         }
         return lines;
+    }
+
+    /**
+     * MySQL-CDC or Postgres-CDC: the tables, the start and the replication identity of the task.
+     */
+    private List<String> cdcOptions() {
+        List<String> lines = new ArrayList<>();
+        boolean mysql = connection.type() == ConnectionType.MYSQL;
+        String database = connection.param("database");
+        List<String> tables = new ArrayList<>();
+        List<String> databases = new ArrayList<>();
+        for (String object : objects) {
+            // MySQL: database.table; PostgreSQL: schema.table of the database of the connection
+            String table = mysql ? object : database + "." + object;
+            tables.add(table);
+            String name = table.substring(0, table.indexOf('.'));
+            if (!databases.contains(name)) {
+                databases.add(name);
+            }
+        }
+        if (databases.isEmpty() && !database.isEmpty()) {
+            databases.add(database);
+        }
+        String urlDatabase = mysql && !databases.isEmpty() ? databases.get(0) : database;
+        String params = connection.param("jdbc_params").trim().replaceAll("^[?&]+|&+$", "");
+        lines.add("base-url = " + quote((mysql ? "jdbc:mysql://" : "jdbc:postgresql://") + connection.param("host")
+                + ":" + connection.param("port") + "/" + urlDatabase + (params.isEmpty() ? "" : "?" + params)));
+        lines.add("username = " + quote(connection.param("username")));
+        lines.add("password = " + quote(connection.placeholder("password")));
+        if (!databases.isEmpty()) {
+            lines.add("database-names = " + list(databases));
+        }
+        if (!tables.isEmpty()) {
+            lines.add("table-names = " + list(tables));
+        }
+        lines.add("startup.mode = " + quote(cdc.startupMode()));
+        if (mysql) {
+            if (cdc.serverIdRange() != null) {
+                lines.add("server-id = " + quote(cdc.serverIdRange()));
+            }
+            if (cdc.serverTimeZone() != null && !cdc.serverTimeZone().isEmpty()) {
+                lines.add("server-time-zone = " + quote(cdc.serverTimeZone()));
+            }
+        } else {
+            if (cdc.slotName() != null) {
+                lines.add("slot.name = " + quote(cdc.slotName()));
+            }
+            lines.add("decoding.plugin.name = \"pgoutput\"");
+        }
+        return lines;
+    }
+
+    private static String list(List<String> values) {
+        return values.stream().map(ConnectionSelection::quote).collect(Collectors.joining(", ", "[", "]"));
     }
 
     /**

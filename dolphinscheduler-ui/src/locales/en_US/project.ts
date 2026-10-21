@@ -710,6 +710,53 @@ export default {
       'Tuning the config with the recommended rules ({n} items)',
     ai_context_rows: 'about {n} rows',
     ai_context_partitions: '{n} partitions',
+    ai_context_keys: 'Key',
+    ai_context_keys_placeholder:
+      'Optional: the fields identifying a row, the primary key of a new table and of the upsert',
+    ai_cdc_read: 'Read',
+    ai_cdc_jdbc: 'Batch (JDBC)',
+    ai_cdc_cdc: 'CDC',
+    ai_cdc_mode_initial: 'Full + incremental',
+    ai_cdc_mode_incremental: 'Incremental only',
+    ai_cdc_mode_snapshot: 'Full only',
+    ai_cdc_mode_initial_tip:
+      'The existing rows first, then the inserts, updates and deletes',
+    ai_cdc_mode_incremental_tip:
+      'The inserts, updates and deletes from now on, not the existing rows',
+    ai_cdc_mode_snapshot_tip:
+      'A copy of the existing rows, the job ends after the copy (read in batch)',
+    ai_cdc_summary_initial: 'CDC full + incremental',
+    ai_cdc_summary_incremental: 'CDC incremental only',
+    ai_cdc_summary_snapshot: 'full only',
+    ai_cdc_checks_ok: '✓ Ready for CDC',
+    ai_cdc_check_log_bin: 'binlog is off',
+    ai_cdc_check_log_bin_tip:
+      'MySQL needs the binlog: set log_bin in my.cnf and restart MySQL',
+    ai_cdc_check_binlog_format: 'binlog_format is {value}, ROW is needed',
+    ai_cdc_check_binlog_format_tip:
+      'binlog_format must be ROW for CDC to read the change of each row',
+    ai_cdc_check_binlog_row_image:
+      'binlog_row_image is {value}, FULL is needed',
+    ai_cdc_check_binlog_row_image_tip:
+      'binlog_row_image must be FULL for the updates to carry the whole row',
+    ai_cdc_check_replication_grant: 'Missing privileges: {value}',
+    ai_cdc_check_replication_grant_tip:
+      'The CDC account needs SELECT, REPLICATION SLAVE and REPLICATION CLIENT, ask the DBA to run:',
+    ai_cdc_check_time_zone: 'The database time zone is {value}, not Shanghai',
+    ai_cdc_check_time_zone_tip:
+      'The job reads the temporal values in the Shanghai time (server-time-zone = Asia/Shanghai); the database is in {value}, the times may be shifted. To change it in application.yaml:',
+    ai_cdc_check_wal_level: 'wal_level is {value}, logical is needed',
+    ai_cdc_check_wal_level_tip:
+      'PostgreSQL needs wal_level = logical, a restart is needed:',
+    ai_cdc_check_replication_role: 'The account has no REPLICATION privilege',
+    ai_cdc_check_replication_role_tip:
+      'The CDC account needs the REPLICATION privilege, ask the DBA to run:',
+    ai_cdc_check_replication_slots: 'No free replication slot ({value})',
+    ai_cdc_check_replication_slots_tip:
+      'Each CDC job uses a replication slot, {value} used:',
+    ai_cdc_check_publication: 'No publication',
+    ai_cdc_check_publication_tip:
+      'pgoutput needs a publication, only a superuser creates it automatically, ask the DBA to run:',
     ai_context_samples: 'Samples (shown here only, not sent to the AI)',
     ai_context_changed: '{role} changed to: {summary}',
     ai_context_cleared: '{role} cleared',

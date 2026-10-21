@@ -204,6 +204,19 @@ public class AiProperties {
          */
         private int maxFixAttempts = 3;
 
+        /**
+         * The time zone of the MySQL servers for the temporal values read by MySQL-CDC (server-time-zone).
+         */
+        private String cdcServerTimeZone = "Asia/Shanghai";
+
+        public String getCdcServerTimeZone() {
+            return cdcServerTimeZone;
+        }
+
+        public void setCdcServerTimeZone(String cdcServerTimeZone) {
+            this.cdcServerTimeZone = cdcServerTimeZone;
+        }
+
         public String getVersion() {
             return version;
         }

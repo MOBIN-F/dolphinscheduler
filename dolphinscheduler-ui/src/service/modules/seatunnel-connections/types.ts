@@ -36,7 +36,24 @@ interface ConnectionTypeDef {
   objectKind: 'topic' | 'table' | 'path' | 'subscription'
   /** Whether the job can create a sink table which does not exist */
   autoCreateTable?: boolean
+  /** Whether a source can be read by change data capture (MySQL-CDC, Postgres-CDC) */
+  cdc?: boolean
   fields: ConnectionField[]
+}
+
+/**
+ * What a CDC source synchronizes: the existing rows then the changes, the changes only, the existing rows only
+ */
+type CdcMode = 'INITIAL' | 'INCREMENTAL' | 'SNAPSHOT'
+
+/**
+ * A prerequisite of change data capture on the database, e.g. the binlog format
+ */
+interface CdcCheckItem {
+  item: string
+  level: 'ok' | 'warning' | 'error'
+  value: string
+  hint: string
 }
 
 interface SeatunnelConnection {
@@ -94,6 +111,8 @@ interface ObjectDescription {
 }
 
 export {
+  CdcCheckItem,
+  CdcMode,
   ConnectionRole,
   ConnectionField,
   ConnectionTypeDef,

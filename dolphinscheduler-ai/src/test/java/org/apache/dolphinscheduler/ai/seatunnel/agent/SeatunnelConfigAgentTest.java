@@ -300,4 +300,24 @@ public class SeatunnelConfigAgentTest {
         Assertions.assertEquals(AgentStep.WARN, step.state());
         Assertions.assertEquals(true, step.result().get("kept"));
     }
+
+    @Test
+    public void testQueryFormatted() {
+        String config = HTTP_CONFIG.replace("parallelism = 2", "parallelism = 1")
+                .replace("sink {\n  Console {\n    plugin_input = \"t\"",
+                        "transform {\n  Sql {\n    plugin_input = \"t\"\n    plugin_output = \"rows\"\n"
+                                + "    query = \"select id, id * 2 AS double_id, id + 1 AS next_id, cast(id AS bigint) "
+                                + "AS big_id from t where id > 0\"\n  }\n}\n"
+                                + "sink {\n  Console {\n    plugin_input = \"rows\"");
+        ScriptedModel model = new ScriptedModel();
+        model.replies.add(AiMessage.from("```hocon\n" + config + "\n```\nReads the orders."));
+        RecordingListener listener = new RecordingListener();
+        tunedAgent(model).chat(new SeatunnelChatRequest(List.of(), "sync the orders api", "", Map.of()), listener,
+                () -> false);
+
+        String script = listener.proposal.script();
+        Assertions.assertTrue(script.contains("    query = \"\"\"\n      SELECT\n        id,\n"), script);
+        Assertions.assertTrue(script.contains("      FROM t\n      WHERE id > 0\n    \"\"\"\n"), script);
+        Assertions.assertTrue(listener.proposal.valid(), listener.proposal.localValidation().describe());
+    }
 }

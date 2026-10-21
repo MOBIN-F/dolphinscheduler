@@ -203,10 +203,26 @@ public class SeatunnelConfigAgent {
                 }
             }
         }
+        config = formatted(config, rules);
         // Only the config gets the real credentials back, the text shown in the chat keeps them masked
         listener.onProposal(new SeatunnelProposal(redactor.restoreConfig(config), CredentialRedactor.mask(explanation),
                 local, engine, fixAttempts));
         listener.onDone(CredentialRedactor.mask(explanation));
+    }
+
+    /**
+     * @return the config with its SELECT queries on several lines, the config itself when the formatted one does
+     *         not pass the local validation
+     */
+    private String formatted(String config, List<ConnectionSelection> rules) {
+        String formatted = SqlFormatter.formatQueries(config);
+        if (formatted.equals(config)) {
+            return config;
+        }
+        ValidationResult before = withConnectionRules(validator.validate(config), config, rules);
+        ValidationResult after = withConnectionRules(validator.validate(formatted), formatted, rules);
+        return after.valid() || !before.valid() && after.errors().size() <= before.errors().size() ? formatted
+                : config;
     }
 
     /**

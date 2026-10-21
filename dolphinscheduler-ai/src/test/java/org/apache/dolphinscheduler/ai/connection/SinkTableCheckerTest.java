@@ -80,6 +80,16 @@ public class SinkTableCheckerTest {
     }
 
     @Test
+    public void testColumnsSchema() {
+        String columns = "env { job.mode = \"BATCH\" }\nsource {\n  Kafka {\n    topic = \"orders\"\n"
+                + "    schema { columns = [{ name = id, type = int, nullable = false }, "
+                + "{ name = note, type = string, columnLength = 50 }, { name = extra, type = string }] }\n  }\n}\n";
+        List<String> issues = errors(columns + SINK, orders(""));
+        Assertions.assertEquals(1, issues.size(), String.join("\n", issues));
+        has(issues, "'extra' is not a column of dw.orders");
+    }
+
+    @Test
     public void testRequiredColumn() {
         // flag has a default, id has not
         List<String> missing = errors(kafka("amount = double") + SINK, orders(""));

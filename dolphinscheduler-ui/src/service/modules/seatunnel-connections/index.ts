@@ -18,6 +18,7 @@
 import { axios } from '@/service/service'
 import type {
   BrowseNode,
+  CdcCheckItem,
   ConnectionTypeDef,
   ObjectDescription,
   SeatunnelConnection,
@@ -137,6 +138,17 @@ export function describeConnectionObject(
     url: `/seatunnel-connections/${connKey}/describe`,
     method: 'post',
     params: { object },
+    timeout: BROWSE_TIMEOUT
+  }) as any
+}
+
+/**
+ * Check the prerequisites of change data capture on the database of a MySQL or PostgreSQL connection
+ */
+export function checkConnectionCdc(connKey: string): Promise<CdcCheckItem[]> {
+  return axios({
+    url: `/seatunnel-connections/${connKey}/cdc-check`,
+    method: 'post',
     timeout: BROWSE_TIMEOUT
   }) as any
 }

@@ -144,6 +144,37 @@
   }
 }
 
+// The key fields of the source: a line under the objects
+.keys {
+  order: 2;
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 42px;
+
+  > :last-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}
+
+// The read of a MySQL or PostgreSQL source: Jdbc or CDC, the mode and the prerequisites
+.cdc {
+  order: 3;
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-left: 42px;
+}
+
+.keys-label {
+  flex: 0 0 auto;
+  color: #8c8c8c;
+}
+
 .full-menu {
   max-width: 600px;
 

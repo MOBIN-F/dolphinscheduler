@@ -15,7 +15,10 @@
  * limitations under the License.
  */
 
-import type { ObjectDescription } from '@/service/modules/seatunnel-connections/types'
+import type {
+  CdcMode,
+  ObjectDescription
+} from '@/service/modules/seatunnel-connections/types'
 
 interface AiStatus {
   enabled: boolean
@@ -67,6 +70,8 @@ interface ConnectionSelectionReq {
   path?: string
   fileFormat?: string
   descriptions?: Omit<ObjectDescription, 'samples'>[]
+  // A MySQL or PostgreSQL source read by change data capture, empty for a Jdbc read
+  cdcMode?: CdcMode
 }
 
 interface ConnectionContextReq {

@@ -17,6 +17,7 @@
 
 package org.apache.dolphinscheduler.ai.seatunnel.tuning;
 
+import org.apache.dolphinscheduler.ai.connection.CdcSource;
 import org.apache.dolphinscheduler.ai.connection.ConnectionSelection;
 import org.apache.dolphinscheduler.ai.connection.ConnectionType;
 import org.apache.dolphinscheduler.ai.connection.ConnectionType.Role;
@@ -102,7 +103,13 @@ public final class SeatunnelTuner {
             if (plugin.section().equals("source") && plugin.name().equalsIgnoreCase("Jdbc")) {
                 tuneJdbcSource(plugin, items);
             }
+            if (plugin.section().equals("source") && plugin.name().toLowerCase(Locale.ROOT).endsWith("-cdc")) {
+                tuneCdcSource(plugin, env, streaming, connections, items);
+            }
         }
+        tuneKeys(plugins, connections, items);
+        tuneSnapshotOnly(env, streaming, connections, items);
+        tuneCdcSink(plugins, connections, items);
         if (streaming) {
             Long interval = number(env, "checkpoint.interval");
             if (interval == null || interval < 10_000L || interval > 60_000L) {
@@ -162,6 +169,176 @@ public final class SeatunnelTuner {
             if (batch == null || batch < size) {
                 items.add(new TuningItem(sink.location(), "batch_size", String.valueOf(size),
                         "fewer round trips to the database for a batch job (the default is 1000)", false));
+            }
+        }
+    }
+
+    /**
+     * The key of the source rows chosen by the user: the primary key of a new target table, the key of the upsert
+     * and of the Kafka partitions.
+     */
+    private void tuneKeys(List<Plugin> plugins, List<ConnectionSelection> selections, List<TuningItem> items) {
+        List<String> keys = selections.stream().filter(item -> item.role() == Role.SOURCE)
+                .flatMap(item -> item.keyFields().stream()).distinct().collect(Collectors.toList());
+        if (keys.isEmpty()) {
+            return;
+        }
+        String list = "[" + keys.stream().map(key -> "\"" + key + "\"").collect(Collectors.joining(", ")) + "]";
+        boolean newTable = selections.stream().anyMatch(item -> item.role() == Role.SINK && item.newTable() != null
+                && !item.newTable().isEmpty());
+        List<Plugin> sources = plugins.stream().filter(plugin -> plugin.section().equals("source"))
+                .collect(Collectors.toList());
+        for (Plugin plugin : plugins) {
+            String name = plugin.name().toLowerCase(Locale.ROOT);
+            Config config = plugin.config();
+            boolean messages = name.equals("kafka") || name.equals("http") || name.equals("websocket");
+            boolean schema = config.hasPath("schema.fields") || config.hasPath("schema.columns");
+            if (newTable && plugin.section().equals("source") && sources.size() == 1 && messages && schema) {
+                if (!config.hasPath("schema.primaryKey")) {
+                    items.add(new TuningItem(plugin.location(), "schema.primaryKey",
+                            "{ name = \"pk\", columnNames = " + list + " }",
+                            "the new target table is created with the primary key of the source", true));
+                }
+                List<String> unbounded = unboundedStringKeys(config, keys);
+                if (!unbounded.isEmpty()) {
+                    items.add(new TuningItem(plugin.location(), "schema.columns", "["
+                            + unbounded.stream().map(key -> "{ name = \"" + key + "\", type = \"string\", "
+                                    + "columnLength = 255, nullable = false }")
+                                    .collect(Collectors.joining(", "))
+                            + ", <the other fields as { name, type }>] instead of schema.fields",
+                            "a string key without a length becomes a TEXT column, MySQL rejects it as a primary key",
+                            true));
+                }
+            }
+            if (newTable && plugin.section().equals("sink") && name.equals("jdbc")
+                    && strings(config, "primary_keys").isEmpty()) {
+                items.add(new TuningItem(plugin.location(), "primary_keys", list,
+                        "the key of the source rows: they are updated by key, a job run again does not write them "
+                                + "twice",
+                        true));
+            }
+            if (plugin.section().equals("sink") && name.equals("kafka")
+                    && strings(config, "partition_key_fields").isEmpty()) {
+                items.add(new TuningItem(plugin.location(), "partition_key_fields", list,
+                        "the messages of a key go to the same partition and keep their order", false));
+            }
+        }
+    }
+
+    /**
+     * @return the string key fields without a length: in {@code schema.fields}, or a column without columnLength
+     */
+    private static List<String> unboundedStringKeys(Config config, List<String> keys) {
+        List<String> unbounded = new ArrayList<>();
+        if (config.hasPath("schema.columns")) {
+            try {
+                for (Config column : config.getConfigList("schema.columns")) {
+                    String name = string(column, "name");
+                    if (name != null && keys.contains(name) && "string".equalsIgnoreCase(string(column, "type"))
+                            && !column.hasPath("columnLength")) {
+                        unbounded.add(name);
+                    }
+                }
+            } catch (ConfigException e) {
+                // Reported by the validation
+            }
+            return unbounded;
+        }
+        for (String key : keys) {
+            String type = string(config, "schema.fields.\"" + key + "\"");
+            if (type != null && type.equalsIgnoreCase("string")) {
+                unbounded.add(key);
+            }
+        }
+        return unbounded;
+    }
+
+    /**
+     * MySQL-CDC and Postgres-CDC: a streaming job with the start and the replication identity of the task.
+     */
+    private void tuneCdcSource(Plugin source, Config env, boolean streaming, List<ConnectionSelection> selections,
+                               List<TuningItem> items) {
+        Config config = source.config();
+        boolean mysql = source.name().equalsIgnoreCase("MySQL-CDC");
+        CdcSource cdc = selections.stream().filter(item -> item.role() == Role.SOURCE && item.capturesChanges())
+                .map(ConnectionSelection::cdc).findFirst().orElse(null);
+        if (!streaming) {
+            items.add(new TuningItem("env", "job.mode", "\"STREAMING\"",
+                    "the CDC source reads the changes continuously, a batch job never ends", true));
+        }
+        if (cdc != null && !cdc.startupMode().equalsIgnoreCase(string(config, "startup.mode"))) {
+            items.add(new TuningItem(source.location(), "startup.mode", "\"" + cdc.startupMode() + "\"",
+                    cdc.mode() == CdcSource.Mode.INITIAL ? "the existing rows first, then the changes, as selected"
+                            : "the changes from now on, as selected",
+                    true));
+        }
+        String stop = string(config, "stop.mode");
+        if (stop != null && !stop.equalsIgnoreCase("never")) {
+            items.add(new TuningItem(source.location(), "stop.mode", "\"never\"",
+                    "a CDC job keeps reading the changes; stop.mode waits for a change which may never come", true));
+        }
+        if (mysql) {
+            if (!config.hasPath("server-id")) {
+                String range = cdc == null ? null : cdc.serverIdRange();
+                items.add(new TuningItem(source.location(), "server-id",
+                        range == null ? "\"<a unique range, e.g. 5400-5415>\"" : "\"" + range + "\"",
+                        "each reader of the job is a MySQL replica with its own id: the jobs on the same server "
+                                + "must not share them",
+                        true));
+            }
+            String zone = cdc == null ? null : cdc.serverTimeZone();
+            if (zone != null && !zone.isEmpty() && !config.hasPath("server-time-zone")) {
+                items.add(new TuningItem(source.location(), "server-time-zone", "\"" + zone + "\"",
+                        "the temporal values of the binlog are read in the time zone of the server, UTC by default",
+                        true));
+            }
+        } else {
+            if (!config.hasPath("slot.name")) {
+                String slot = cdc == null ? null : cdc.slotName();
+                items.add(new TuningItem(source.location(), "slot.name",
+                        slot == null ? "\"<a unique slot name>\"" : "\"" + slot + "\"",
+                        "the replication slot of the task: two jobs must not share a slot", true));
+            }
+            if (!config.hasPath("decoding.plugin.name")) {
+                items.add(new TuningItem(source.location(), "decoding.plugin.name", "\"pgoutput\"",
+                        "the logical decoding plugin built into PostgreSQL 10+", false));
+            }
+        }
+    }
+
+    /**
+     * The existing rows only: a batch job reading with Jdbc, which ends after the copy.
+     */
+    private void tuneSnapshotOnly(Config env, boolean streaming, List<ConnectionSelection> selections,
+                                  List<TuningItem> items) {
+        boolean snapshot = selections.stream().anyMatch(item -> item.role() == Role.SOURCE && item.cdc() != null
+                && !item.capturesChanges());
+        if (snapshot && streaming) {
+            items.add(new TuningItem("env", "job.mode", "\"BATCH\"",
+                    "a full copy of the existing rows ends after the copy", true));
+        }
+    }
+
+    /**
+     * The changes read by CDC are applied by key: the updates and the deletes need the primary keys of the sink.
+     */
+    private void tuneCdcSink(List<Plugin> plugins, List<ConnectionSelection> selections, List<TuningItem> items) {
+        List<String> keys = selections.stream().filter(item -> item.role() == Role.SOURCE && item.capturesChanges())
+                .flatMap(item -> item.keyFields().stream()).distinct().collect(Collectors.toList());
+        boolean cdc = selections.stream().anyMatch(item -> item.role() == Role.SOURCE && item.capturesChanges());
+        boolean existingKey = selections.stream().anyMatch(item -> item.role() == Role.SINK
+                && !item.primaryKeys().isEmpty());
+        if (!cdc || keys.isEmpty() || existingKey) {
+            return;
+        }
+        String list = "[" + keys.stream().map(key -> "\"" + key + "\"").collect(Collectors.joining(", ")) + "]";
+        for (Plugin plugin : plugins) {
+            if (plugin.section().equals("sink") && plugin.name().equalsIgnoreCase("Jdbc")
+                    && strings(plugin.config(), "primary_keys").isEmpty()
+                    && items.stream().noneMatch(item -> item.location().equals(plugin.location())
+                            && item.option().equals("primary_keys"))) {
+                items.add(new TuningItem(plugin.location(), "primary_keys", list,
+                        "the updates and the deletes captured by CDC are applied by key", true));
             }
         }
     }
@@ -258,6 +435,22 @@ public final class SeatunnelTuner {
                 expected = (int) Math.min(partitions, maxParallelism);
                 reason = "one reader per partition of the topics (" + partitions + " partitions, at most "
                         + maxParallelism + ")";
+            }
+        } else if (name.endsWith("-cdc")) {
+            List<String> tables = strings(config, "table-names");
+            Long rows = selections.stream().filter(item -> item.role() == Role.SOURCE)
+                    .flatMap(item -> item.descriptions().stream()).map(ObjectDescription::rowCount)
+                    .filter(count -> count != null).reduce(Long::sum).orElse(null);
+            if (rows != null && !tables.isEmpty()) {
+                int limit = Math.min(maxParallelism, CdcSource.SERVER_ID_RANGE);
+                expected = rows < SMALL_TABLE ? 1 : rows < LARGE_TABLE ? Math.min(4, limit) : limit;
+                reason = "about " + String.format("%,d", rows) + " rows to read in the snapshot: "
+                        + (expected == 1 ? "one reader is enough" : expected + " readers");
+                Long split = number(config, "snapshot.split.size");
+                if (rows >= SMALL_TABLE && (split == null || split < SPLIT_SIZE)) {
+                    items.add(new TuningItem(source.location(), "snapshot.split.size", String.valueOf(SPLIT_SIZE),
+                            "larger snapshot splits, fewer queries (the default is 8096 rows)", false));
+                }
             }
         } else if (name.equals("jdbc") && config.hasPath("table_path")) {
             String tablePath = string(config, "table_path");

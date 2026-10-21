@@ -19,6 +19,7 @@ package org.apache.dolphinscheduler.api.controller;
 
 import org.apache.dolphinscheduler.ai.connection.BrowseNode;
 import org.apache.dolphinscheduler.ai.connection.ObjectDescription;
+import org.apache.dolphinscheduler.api.dto.seatunnel.CdcCheckItem;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelConnectionRequest;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelConnectionVO;
 import org.apache.dolphinscheduler.api.service.seatunnel.SeatunnelConnectionService;
@@ -154,5 +155,13 @@ public class SeatunnelConnectionController extends BaseController {
                                               @PathVariable("connKey") String connKey,
                                               @RequestParam("object") String object) {
         return Result.success(connectionService.describe(loginUser, connKey, object));
+    }
+
+    @Operation(summary = "checkSeatunnelConnectionCdc", description = "CHECK_SEATUNNEL_CONNECTION_CDC_NOTES")
+    @PostMapping(value = "/{connKey}/cdc-check")
+    @ResponseStatus(HttpStatus.OK)
+    public Result<List<CdcCheckItem>> cdcCheck(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+                                               @PathVariable("connKey") String connKey) {
+        return Result.success(connectionService.cdcCheck(loginUser, connKey));
     }
 }

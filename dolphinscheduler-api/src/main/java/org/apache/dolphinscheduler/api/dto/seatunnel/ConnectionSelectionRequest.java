@@ -45,6 +45,12 @@ public class ConnectionSelectionRequest {
     private String path;
 
     /**
+     * A MySQL or PostgreSQL source read by change data capture: INITIAL (the existing rows, then the changes),
+     * INCREMENTAL (the changes from now on) or SNAPSHOT (the existing rows only); empty for a Jdbc read.
+     */
+    private String cdcMode;
+
+    /**
      * The file format of an S3 sink, e.g. parquet.
      */
     private String fileFormat;

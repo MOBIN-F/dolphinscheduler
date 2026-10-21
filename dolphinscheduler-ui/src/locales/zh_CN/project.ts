@@ -687,6 +687,52 @@ export default {
     ai_status_tuning: '按推荐规则调优配置（{n} 项）',
     ai_context_rows: '约 {n} 行',
     ai_context_partitions: '{n} 个分区',
+    ai_context_keys: '主键',
+    ai_context_keys_placeholder:
+      '可选：选择唯一标识一行的字段，用于新建表的主键和按主键更新',
+    ai_cdc_read: '读取方式',
+    ai_cdc_jdbc: '批量读取（JDBC）',
+    ai_cdc_cdc: 'CDC 实时同步',
+    ai_cdc_mode_initial: '全量 + 增量',
+    ai_cdc_mode_incremental: '只增量',
+    ai_cdc_mode_snapshot: '只全量',
+    ai_cdc_mode_initial_tip:
+      '先同步表中现有的数据，再持续同步之后的插入、更新和删除',
+    ai_cdc_mode_incremental_tip:
+      '从现在开始，只同步之后的插入、更新和删除，不同步现有数据',
+    ai_cdc_mode_snapshot_tip:
+      '只复制一次现有数据，复制完作业自动结束（以批量方式读取）',
+    ai_cdc_summary_initial: 'CDC 全量+增量',
+    ai_cdc_summary_incremental: 'CDC 只增量',
+    ai_cdc_summary_snapshot: '只全量',
+    ai_cdc_checks_ok: '✓ 已满足 CDC 条件',
+    ai_cdc_check_log_bin: '未开启 binlog',
+    ai_cdc_check_log_bin_tip:
+      'MySQL 需要开启 binlog：在 my.cnf 中设置 log_bin，重启 MySQL 后生效',
+    ai_cdc_check_binlog_format: 'binlog_format 为 {value}，需要 ROW',
+    ai_cdc_check_binlog_format_tip:
+      'binlog_format 必须是 ROW，CDC 才能读到每一行的变更',
+    ai_cdc_check_binlog_row_image: 'binlog_row_image 为 {value}，需要 FULL',
+    ai_cdc_check_binlog_row_image_tip:
+      'binlog_row_image 必须是 FULL，更新事件才包含完整的行',
+    ai_cdc_check_replication_grant: '账号缺少权限：{value}',
+    ai_cdc_check_replication_grant_tip:
+      'CDC 账号需要 SELECT、REPLICATION SLAVE、REPLICATION CLIENT 权限，请 DBA 执行：',
+    ai_cdc_check_time_zone: '数据库时区为 {value}，不是上海时间',
+    ai_cdc_check_time_zone_tip:
+      '作业按上海时间（server-time-zone = Asia/Shanghai）读取时间字段；数据库时区为 {value}，时间可能有偏差。可在 application.yaml 中修改：',
+    ai_cdc_check_wal_level: 'wal_level 为 {value}，需要 logical',
+    ai_cdc_check_wal_level_tip:
+      'PostgreSQL 需要 wal_level = logical，修改后需要重启：',
+    ai_cdc_check_replication_role: '账号没有 REPLICATION 权限',
+    ai_cdc_check_replication_role_tip:
+      'CDC 账号需要 REPLICATION 权限，请 DBA 执行：',
+    ai_cdc_check_replication_slots: '复制槽已用完（{value}）',
+    ai_cdc_check_replication_slots_tip:
+      '每个 CDC 作业占用一个复制槽，当前已用 {value}：',
+    ai_cdc_check_publication: '缺少发布（publication）',
+    ai_cdc_check_publication_tip:
+      'pgoutput 需要发布，非超级用户无法自动创建，请 DBA 执行：',
     ai_context_samples: '数据样例（只在此处显示，不发送给 AI）',
     ai_context_changed: '{role}已改为：{summary}',
     ai_context_cleared: '已清除{role}',

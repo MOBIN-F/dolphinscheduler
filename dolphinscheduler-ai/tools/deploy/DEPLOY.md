@@ -228,6 +228,12 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | 测试连接报 `... needs the AI assistant to be enabled` | Kafka / HTTP 连接的浏览依赖 AI 模块，需要 `ai.enabled: true` |
 | Kafka 读不到样例或作业报 `GroupAuthorizationException` | 连接没有填“消费者组前缀”，或账号没有该前缀的消费者组权限。读样例使用 `<前缀>-dolphinscheduler-ai-sample`，作业使用 `<前缀>-ds-<任务code>`；没有前缀时作业使用 `ds_seatunnel_<任务code>` |
 | AI 生成的 Kafka 作业第一次运行读不到已有消息 | 调优规则默认 `start_mode = "group_offsets"` 加 `auto.offset.reset = "latest"`：首次从最新位置开始读，之后从已提交的位置继续。需要历史数据时在对话中说明“从最早开始读” |
+| AI 助手的 CDC 作业引擎校验报 `Plugin ... MySQL-CDC not found` | api-server 上用于引擎校验的 SeaTunnel（`ai.seatunnel.home`）缺少 `connector-cdc-mysql` / `connector-cdc-postgres` jar，或 `plugin-mapping.properties` 缺少对应映射；worker 上同样需要 |
+| 用了 `ai.seatunnel.metadata-path` 后 AI 说没有 MySQL-CDC | 该文件是自己导出的连接器目录，不含 CDC。用 `tools/seatunnel-metadata-exporter/export.sh <SEATUNNEL_HOME> <文件>` 在有 CDC jar 的 SeaTunnel 上重新导出 |
+| CDC 作业的时间字段差了几个小时 | MySQL-CDC 按 `server-time-zone` 读取时间，平台默认写 `Asia/Shanghai`。数据库不是上海时间时，在 `application.yaml` 中设置 `ai.seatunnel.cdc-server-time-zone` |
+| CDC 选“只全量”生成的是 Jdbc 作业 | SeaTunnel 2.3.13 的 CDC 读完快照后，要等到新的 binlog 事件才会结束，表没有变更时作业不会停止，所以“只全量”用 Jdbc 批量读取，读完自动结束 |
+| PostgreSQL 磁盘被 WAL 占满 | 每个 Postgres-CDC 任务有自己的复制槽 `ds_seatunnel_<任务code>`，作业停止后复制槽仍保留，PostgreSQL 会为它保留 WAL。任务下线不再使用时，执行 `SELECT pg_drop_replication_slot('ds_seatunnel_<任务code>')` 删除；用 `SELECT slot_name, active FROM pg_replication_slots` 查看 |
+| 选择 CDC 后提示“账号缺少权限”“binlog_format 不是 ROW”等 | 数据库不满足 CDC 条件，把鼠标移到红色标签上可以看到需要执行的语句，由 DBA 处理后重新选择一次连接即可重新检查 |
 | AI 生成的作业 url 比连接里多了几个 JDBC 参数 | 调优规则在用户参数后补齐推荐参数：MySQL 读取 `useCursorFetch=true`、`zeroDateTimeBehavior=convertToNull`，MySQL 写入 `rewriteBatchedStatements=true`，PostgreSQL 写入 `reWriteBatchedInserts=true`，读取时设置 `fetch_size = 10000`。连接里写了的同名参数优先，例如不希望零日期读成 NULL 时，在“JDBC 参数”中写 `zeroDateTimeBehavior=EXCEPTION`；时区、SSL 只使用连接里的值 |
 | AI 生成的配置并行度太高或太低 | 调优规则按 topic 分区数和表的估计行数设置并行度，最大值是 `ai.tuning.max-parallelism`（默认 8），按 SeaTunnel 集群规模修改；关闭调优：`ai.tuning.enabled: false` |
 | 发消息报 `not authorized to perform: bedrock:...` | 按第五节加 IAM 权限，不需要重启 |

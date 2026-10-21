@@ -16,12 +16,16 @@
  */
 
 import { reactive } from 'vue'
+import { useI18n } from 'vue-i18n'
 import {
+  checkConnectionCdc,
   describeConnectionObject,
   queryConnections,
   queryConnectionTypes
 } from '@/service/modules/seatunnel-connections'
 import type {
+  CdcCheckItem,
+  CdcMode,
   ConnectionRole,
   ConnectionTypeDef,
   ObjectDescription,
@@ -55,6 +59,20 @@ export interface RoleSelection {
    * The fields of the objects, the raw samples are only kept in the browser
    */
   descriptions: ObjectDescription[]
+  /**
+   * The fields identifying a row of the source, chosen by the user: the primary key of a new target table and the
+   * key of the upsert. Sent as the primaryKey flag of the described fields.
+   */
+  keyFields: string[]
+  /**
+   * A MySQL or PostgreSQL source read by change data capture, null for a Jdbc read
+   */
+  cdcMode: CdcMode | null
+  /**
+   * The prerequisites of CDC on the database, checked when CDC is chosen
+   */
+  cdcChecks: CdcCheckItem[]
+  cdcChecking: boolean
   describing: boolean
   error: string
 }
@@ -69,9 +87,36 @@ const emptySelection = (): RoleSelection => ({
   path: '',
   fileFormat: 'parquet',
   descriptions: [],
+  keyFields: [],
+  cdcMode: null,
+  cdcChecks: [],
+  cdcChecking: false,
   describing: false,
   error: ''
 })
+
+/**
+ * @return the names of the described fields, without duplicates
+ */
+export const describedFieldNames = (descriptions: ObjectDescription[]) =>
+  Array.from(
+    new Set(
+      descriptions.flatMap((description) =>
+        description.fields.map((field) => field.name)
+      )
+    )
+  )
+
+const describedKeys = (descriptions: ObjectDescription[]) =>
+  Array.from(
+    new Set(
+      descriptions.flatMap((description) =>
+        description.fields
+          .filter((field) => field.primaryKey)
+          .map((field) => field.name)
+      )
+    )
+  )
 
 /**
  * The connections selected for the source and the sink of the SeaTunnel job. Optional: without a selection the user
@@ -82,6 +127,7 @@ const emptySelection = (): RoleSelection => ({
 export function useConnectionContext(
   onChanged: (role: ConnectionRole, summary: string) => void
 ) {
+  const { t } = useI18n()
   const state = reactive({
     connections: [] as SeatunnelConnection[],
     types: [] as ConnectionTypeDef[],
@@ -126,7 +172,16 @@ export function useConnectionContext(
       item.createTable && item.newTable
         ? item.newTable
         : item.path || item.objects.join(', ')
-    return conn.name + (target ? ' / ' + target : '')
+    // The keys are part of the request to the AI, e.g. the message of the sync button
+    const keys =
+      role === 'SOURCE' && item.keyFields.length
+        ? ' · PK: ' + item.keyFields.join(', ')
+        : ''
+    const cdc =
+      role === 'SOURCE' && item.cdcMode
+        ? ' · ' + t('project.node.ai_cdc_summary_' + item.cdcMode.toLowerCase())
+        : ''
+    return conn.name + (target ? ' / ' + target : '') + keys + cdc
   }
 
   /**
@@ -159,6 +214,41 @@ export function useConnectionContext(
         item.describing = false
       }
     }
+    // The keys still described are kept, otherwise the primary key of the table
+    const names = describedFieldNames(item.descriptions)
+    const kept = item.keyFields.filter((name) => names.includes(name))
+    item.keyFields = kept.length ? kept : describedKeys(item.descriptions)
+    onChanged(role, summary(role))
+  }
+
+  /**
+   * Check the prerequisites of CDC once per connection, the result is kept while the connection is selected
+   */
+  const checkCdc = async (role: ConnectionRole) => {
+    const item = selection(role)
+    const key = item.connectionKey
+    if (!key || item.cdcChecking) return
+    item.cdcChecking = true
+    try {
+      const checks = await checkConnectionCdc(key)
+      if (item.connectionKey === key) item.cdcChecks = checks
+    } catch (e) {
+      // Shown by the request interceptor, the job can still be generated
+      item.cdcChecks = []
+    } finally {
+      item.cdcChecking = false
+    }
+  }
+
+  const setCdcMode = (role: ConnectionRole, mode: CdcMode | null) => {
+    const item = selection(role)
+    item.cdcMode = mode
+    if (mode && !item.cdcChecks.length) checkCdc(role)
+    onChanged(role, summary(role))
+  }
+
+  const setKeyFields = (role: ConnectionRole, keys: string[]) => {
+    selection(role).keyFields = keys
     onChanged(role, summary(role))
   }
 
@@ -181,10 +271,18 @@ export function useConnectionContext(
       path: item.path || undefined,
       fileFormat:
         typeOf(item.connectionKey)?.type === 'S3' ? item.fileFormat : undefined,
-      // The raw samples are not sent to the AI and not saved
+      cdcMode: (role === 'SOURCE' && item.cdcMode) || undefined,
+      // The raw samples are not sent to the AI and not saved; the source keys are the ones of the user
       descriptions: item.descriptions.map((description) => ({
         ...description,
-        samples: undefined
+        samples: undefined,
+        fields:
+          role === 'SOURCE'
+            ? description.fields.map((field) => ({
+                ...field,
+                primaryKey: item.keyFields.includes(field.name)
+              }))
+            : description.fields
       }))
     }
   }
@@ -213,9 +311,13 @@ export function useConnectionContext(
       item.path = saved.path || ''
       item.fileFormat = saved.fileFormat || 'parquet'
       item.descriptions = (saved.descriptions || []) as ObjectDescription[]
+      item.keyFields = describedKeys(item.descriptions)
+      item.cdcMode = saved.cdcMode || null
     }
     restore('SOURCE', context?.source)
     restore('SINK', context?.sink)
+    // The prerequisites of a saved CDC source are checked again, the database may have changed
+    if (state.source.cdcMode) checkCdc('SOURCE')
   }
 
   return {
@@ -227,6 +329,9 @@ export function useConnectionContext(
     summary,
     selectConnection,
     scheduleDescribe,
+    setKeyFields,
+    setCdcMode,
+    checkCdc,
     toContext,
     apply
   }

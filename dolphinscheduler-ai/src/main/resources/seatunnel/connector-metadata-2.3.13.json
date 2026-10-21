@@ -3074,5 +3074,391 @@
       "defaultValue" : null,
       "description" : "SeaTunnel Schema"
     } ]
+  }, {
+    "name" : "MySQL-CDC",
+    "type" : "source",
+    "required" : [ {
+      "key" : "username",
+      "type" : "string",
+      "defaultValue" : null,
+      "description" : "Name of the database to use when connecting to the database server.",
+      "category" : "absolutely_required",
+      "group" : 1
+    }, {
+      "key" : "password",
+      "type" : "string",
+      "defaultValue" : null,
+      "description" : "Password to use when connecting to the database server.",
+      "category" : "absolutely_required",
+      "group" : 1
+    }, {
+      "key" : "url",
+      "type" : "string",
+      "defaultValue" : null,
+      "description" : "url",
+      "fallbackKeys" : [ "base-url" ],
+      "category" : "absolutely_required",
+      "group" : 1
+    }, {
+      "key" : "table-names",
+      "type" : "list<string>",
+      "defaultValue" : null,
+      "description" : "List of table names of databases to capture.The table name needs to include the database name, for example: database_name.table_name",
+      "category" : "exclusive",
+      "group" : 2
+    }, {
+      "key" : "table-pattern",
+      "type" : "string",
+      "defaultValue" : null,
+      "description" : "The table names RegEx of the database to capture.The table name needs to include the database name, for example: database_.*\\.table_.*",
+      "category" : "exclusive",
+      "group" : 2
+    }, {
+      "key" : "exactly_once",
+      "type" : "boolean",
+      "defaultValue" : false,
+      "description" : "Enable exactly once semantic.",
+      "category" : "conditional",
+      "group" : 3,
+      "conditionExpression" : "'startup.mode' == INITIAL",
+      "conditionTree" : {
+        "condition" : {
+          "key" : "startup.mode",
+          "expectValue" : "INITIAL"
+        }
+      }
+    }, {
+      "key" : "startup.specific-offset.file",
+      "type" : "string",
+      "defaultValue" : null,
+      "description" : "Optional offsets used in case of \"specific\" startup mode",
+      "category" : "conditional",
+      "group" : 4,
+      "conditionExpression" : "'startup.mode' == SPECIFIC",
+      "conditionTree" : {
+        "condition" : {
+          "key" : "startup.mode",
+          "expectValue" : "SPECIFIC"
+        }
+      }
+    }, {
+      "key" : "startup.specific-offset.pos",
+      "type" : "long",
+      "defaultValue" : null,
+      "description" : "Optional offsets used in case of \"specific\" startup mode",
+      "category" : "conditional",
+      "group" : 4,
+      "conditionExpression" : "'startup.mode' == SPECIFIC",
+      "conditionTree" : {
+        "condition" : {
+          "key" : "startup.mode",
+          "expectValue" : "SPECIFIC"
+        }
+      }
+    }, {
+      "key" : "stop.specific-offset.file",
+      "type" : "string",
+      "defaultValue" : null,
+      "description" : "Optional offsets used in case of \"specific\" stop mode",
+      "category" : "conditional",
+      "group" : 5,
+      "conditionExpression" : "'stop.mode' == SPECIFIC",
+      "conditionTree" : {
+        "condition" : {
+          "key" : "stop.mode",
+          "expectValue" : "SPECIFIC"
+        }
+      }
+    }, {
+      "key" : "stop.specific-offset.pos",
+      "type" : "long",
+      "defaultValue" : null,
+      "description" : "Optional offsets used in case of \"specific\" stop mode",
+      "category" : "conditional",
+      "group" : 5,
+      "conditionExpression" : "'stop.mode' == SPECIFIC",
+      "conditionTree" : {
+        "condition" : {
+          "key" : "stop.mode",
+          "expectValue" : "SPECIFIC"
+        }
+      }
+    }, {
+      "key" : "startup.timestamp",
+      "type" : "long",
+      "defaultValue" : null,
+      "description" : "Optional timestamp(mills) used in case of \"timestamp\" startup mode",
+      "category" : "conditional",
+      "group" : 6,
+      "conditionExpression" : "'startup.mode' == TIMESTAMP",
+      "conditionTree" : {
+        "condition" : {
+          "key" : "startup.mode",
+          "expectValue" : "TIMESTAMP"
+        }
+      }
+    } ],
+    "optional" : [ {
+      "key" : "format",
+      "type" : "enum<DeserializeFormat>",
+      "defaultValue" : "DEFAULT",
+      "description" : "Data format. The default format is seatunnel row. Optional compatible with debezium-json format.",
+      "optionValues" : [ "DEFAULT", "COMPATIBLE_DEBEZIUM_JSON" ]
+    }, {
+      "key" : "snapshot.split.size",
+      "type" : "int",
+      "defaultValue" : 8096,
+      "description" : "The split size (number of rows) of table snapshot, captured tables are split into multiple splits when read the snapshot of table."
+    }, {
+      "key" : "snapshot.fetch.size",
+      "type" : "int",
+      "defaultValue" : 1024,
+      "description" : "The maximum fetch size for per poll when read table snapshot."
+    }, {
+      "key" : "incremental.parallelism",
+      "type" : "int",
+      "defaultValue" : 1,
+      "description" : "The number of parallel readers in the incremental phase."
+    }, {
+      "key" : "debezium",
+      "type" : "map<string,string>",
+      "defaultValue" : null,
+      "description" : "Decides if the table options contains Debezium client properties that start with prefix 'debezium'."
+    }, {
+      "key" : "database-names",
+      "type" : "list<string>",
+      "defaultValue" : null,
+      "description" : "Database name of the database to monitor."
+    }, {
+      "key" : "server-id",
+      "type" : "string",
+      "defaultValue" : null,
+      "description" : "A numeric ID or a numeric ID range of this database client, The numeric ID syntax is like '5400', the numeric ID range syntax is like '5400-5408'. Every ID must be unique across all currently-running database processes in the MySQL cluster. This connector joins the MySQL  cluster as another server (with this unique ID) so it can read the binlog. By default, a random number is generated between 6500 and 2,148,492,146, though we recommend setting an explicit value."
+    }, {
+      "key" : "server-time-zone",
+      "type" : "string",
+      "defaultValue" : "Asia/Shanghai",
+      "description" : "The session time zone in database server.If not set, then ZoneId.systemDefault() is used to determine the server time zone"
+    }, {
+      "key" : "connect.timeout.ms",
+      "type" : "long",
+      "defaultValue" : 30000,
+      "description" : "The maximum time that the connector should wait after trying to connect to the database server before timing out."
+    }, {
+      "key" : "connect.max-retries",
+      "type" : "int",
+      "defaultValue" : 3,
+      "description" : "The max retry times that the connector should retry to build database server connection."
+    }, {
+      "key" : "connection.pool.size",
+      "type" : "int",
+      "defaultValue" : 20,
+      "description" : "The connection pool size."
+    }, {
+      "key" : "chunk-key.even-distribution.factor.lower-bound",
+      "type" : "double",
+      "defaultValue" : 0.05,
+      "description" : "The lower bound of chunk key distribution factor. The distribution factor is used to determine whether the table is evenly distribution or not. The table chunks would use evenly calculation optimization when the data distribution is even, and the query for splitting would happen when it is uneven. The distribution factor could be calculated by (MAX(id) - MIN(id) + 1) / rowCount."
+    }, {
+      "key" : "chunk-key.even-distribution.factor.upper-bound",
+      "type" : "double",
+      "defaultValue" : 100.0,
+      "description" : "The upper bound of chunk key distribution factor. The distribution factor is used to determine whether the table is evenly distribution or not. The table chunks would use evenly calculation optimization when the data distribution is even, and the query for splitting would happen when it is uneven. The distribution factor could be calculated by (MAX(id) - MIN(id) + 1) / rowCount."
+    }, {
+      "key" : "sample-sharding.threshold",
+      "type" : "int",
+      "defaultValue" : 1000,
+      "description" : "The threshold of estimated shard count to trigger the sample sharding strategy. When the distribution factor is outside the upper and lower bounds, and if the estimated shard count (approximateRowCnt/chunkSize) exceeds this threshold, the sample sharding strategy will be used. This strategy can help to handle large datasets more efficiently. The default value is 1000 shards."
+    }, {
+      "key" : "inverse-sampling.rate",
+      "type" : "int",
+      "defaultValue" : 1000,
+      "description" : "The inverse of the sampling rate for the sample sharding strategy. The value represents the denominator of the sampling rate fraction. For example, a value of 1000 means a sampling rate of 1/1000. This parameter is used when the sample sharding strategy is triggered."
+    }, {
+      "key" : "table-names-config",
+      "type" : "list<jdbcSourceTableConfig>",
+      "defaultValue" : null,
+      "description" : "Config table configs. Example: [   {       \"table\": \"db1.schema1.table1\",       \"primaryKeys\": [\"key1\",\"key2\"],       \"snapshotSplitColumn\": \"key2\"   }]"
+    }, {
+      "key" : "schema-changes.enabled",
+      "type" : "boolean",
+      "defaultValue" : false,
+      "description" : "Enable send schema change events, by default is false. If set to true, the schema changes will be sent to downstream."
+    }, {
+      "key" : "int_type_narrowing",
+      "type" : "boolean",
+      "defaultValue" : true,
+      "description" : "int type narrowing, if true, the tinyint(1) type will be narrowed to the boolean type if without loss of precision. Support for MySQL at now."
+    }, {
+      "key" : "startup.mode",
+      "type" : "enum<StartupMode>",
+      "defaultValue" : "INITIAL",
+      "description" : "Optional startup mode for CDC source, valid enumerations are \"initial\", \"earliest\", \"latest\" , \"specific\" or \"timestamp\"",
+      "optionValues" : [ "INITIAL", "EARLIEST", "LATEST", "SPECIFIC", "TIMESTAMP" ]
+    }, {
+      "key" : "stop.mode",
+      "type" : "enum<StopMode>",
+      "defaultValue" : "NEVER",
+      "description" : "Optional stop mode for CDC source, valid enumerations are \"never\", \"latest\" or \"specific\"",
+      "optionValues" : [ "LATEST", "SPECIFIC", "NEVER" ]
+    }, {
+      "key" : "parallelism",
+      "type" : "int",
+      "defaultValue" : 1,
+      "description" : "When parallelism is not specified in connector, the parallelism in env is used by default. When parallelism is specified, it will override the parallelism in env."
+    } ]
+  }, {
+    "name" : "Postgres-CDC",
+    "type" : "source",
+    "required" : [ {
+      "key" : "username",
+      "type" : "string",
+      "defaultValue" : null,
+      "description" : "Name of the database to use when connecting to the database server.",
+      "category" : "absolutely_required",
+      "group" : 1
+    }, {
+      "key" : "password",
+      "type" : "string",
+      "defaultValue" : null,
+      "description" : "Password to use when connecting to the database server.",
+      "category" : "absolutely_required",
+      "group" : 1
+    }, {
+      "key" : "url",
+      "type" : "string",
+      "defaultValue" : null,
+      "description" : "url",
+      "fallbackKeys" : [ "base-url" ],
+      "category" : "absolutely_required",
+      "group" : 1
+    }, {
+      "key" : "table-names",
+      "type" : "list<string>",
+      "defaultValue" : null,
+      "description" : "List of table names of databases to capture.The table name needs to include the database name, for example: database_name.table_name",
+      "category" : "exclusive",
+      "group" : 2
+    }, {
+      "key" : "table-pattern",
+      "type" : "string",
+      "defaultValue" : null,
+      "description" : "The table names RegEx of the database to capture.The table name needs to include the database name, for example: database_.*\\.table_.*",
+      "category" : "exclusive",
+      "group" : 2
+    }, {
+      "key" : "exactly_once",
+      "type" : "boolean",
+      "defaultValue" : false,
+      "description" : "Enable exactly once semantic.",
+      "category" : "conditional",
+      "group" : 3,
+      "conditionExpression" : "'startup.mode' == INITIAL",
+      "conditionTree" : {
+        "condition" : {
+          "key" : "startup.mode",
+          "expectValue" : "INITIAL"
+        }
+      }
+    } ],
+    "optional" : [ {
+      "key" : "format",
+      "type" : "enum<DeserializeFormat>",
+      "defaultValue" : "DEFAULT",
+      "description" : "Data format. The default format is seatunnel row. Optional compatible with debezium-json format.",
+      "optionValues" : [ "DEFAULT", "COMPATIBLE_DEBEZIUM_JSON" ]
+    }, {
+      "key" : "snapshot.split.size",
+      "type" : "int",
+      "defaultValue" : 8096,
+      "description" : "The split size (number of rows) of table snapshot, captured tables are split into multiple splits when read the snapshot of table."
+    }, {
+      "key" : "snapshot.fetch.size",
+      "type" : "int",
+      "defaultValue" : 1024,
+      "description" : "The maximum fetch size for per poll when read table snapshot."
+    }, {
+      "key" : "incremental.parallelism",
+      "type" : "int",
+      "defaultValue" : 1,
+      "description" : "The number of parallel readers in the incremental phase."
+    }, {
+      "key" : "debezium",
+      "type" : "map<string,string>",
+      "defaultValue" : null,
+      "description" : "Decides if the table options contains Debezium client properties that start with prefix 'debezium'."
+    }, {
+      "key" : "database-names",
+      "type" : "list<string>",
+      "defaultValue" : null,
+      "description" : "Database name of the database to monitor."
+    }, {
+      "key" : "server-time-zone",
+      "type" : "string",
+      "defaultValue" : "Asia/Shanghai",
+      "description" : "The session time zone in database server.If not set, then ZoneId.systemDefault() is used to determine the server time zone"
+    }, {
+      "key" : "connect.timeout.ms",
+      "type" : "long",
+      "defaultValue" : 30000,
+      "description" : "The maximum time that the connector should wait after trying to connect to the database server before timing out."
+    }, {
+      "key" : "connect.max-retries",
+      "type" : "int",
+      "defaultValue" : 3,
+      "description" : "The max retry times that the connector should retry to build database server connection."
+    }, {
+      "key" : "connection.pool.size",
+      "type" : "int",
+      "defaultValue" : 20,
+      "description" : "The connection pool size."
+    }, {
+      "key" : "decoding.plugin.name",
+      "type" : "string",
+      "defaultValue" : "pgoutput",
+      "description" : "The name of the Postgres logical decoding plug-in installed on the server.\nSupported values are decoderbufs, wal2json, wal2json_rds, wal2json_streaming,\nwal2json_rds_streaming and pgoutput."
+    }, {
+      "key" : "slot.name",
+      "type" : "string",
+      "defaultValue" : "seatunnel",
+      "description" : "The name of the PostgreSQL logical decoding slot that was created for streaming changes from a particular plug-in for a particular database/schema. The server uses this slot to stream events to the connector that you are configuring. Default is \"seatunnel\"."
+    }, {
+      "key" : "chunk-key.even-distribution.factor.lower-bound",
+      "type" : "double",
+      "defaultValue" : 0.05,
+      "description" : "The lower bound of chunk key distribution factor. The distribution factor is used to determine whether the table is evenly distribution or not. The table chunks would use evenly calculation optimization when the data distribution is even, and the query for splitting would happen when it is uneven. The distribution factor could be calculated by (MAX(id) - MIN(id) + 1) / rowCount."
+    }, {
+      "key" : "chunk-key.even-distribution.factor.upper-bound",
+      "type" : "double",
+      "defaultValue" : 100.0,
+      "description" : "The upper bound of chunk key distribution factor. The distribution factor is used to determine whether the table is evenly distribution or not. The table chunks would use evenly calculation optimization when the data distribution is even, and the query for splitting would happen when it is uneven. The distribution factor could be calculated by (MAX(id) - MIN(id) + 1) / rowCount."
+    }, {
+      "key" : "sample-sharding.threshold",
+      "type" : "int",
+      "defaultValue" : 1000,
+      "description" : "The threshold of estimated shard count to trigger the sample sharding strategy. When the distribution factor is outside the upper and lower bounds, and if the estimated shard count (approximateRowCnt/chunkSize) exceeds this threshold, the sample sharding strategy will be used. This strategy can help to handle large datasets more efficiently. The default value is 1000 shards."
+    }, {
+      "key" : "table-names-config",
+      "type" : "list<jdbcSourceTableConfig>",
+      "defaultValue" : null,
+      "description" : "Config table configs. Example: [   {       \"table\": \"db1.schema1.table1\",       \"primaryKeys\": [\"key1\",\"key2\"],       \"snapshotSplitColumn\": \"key2\"   }]"
+    }, {
+      "key" : "startup.mode",
+      "type" : "enum<StartupMode>",
+      "defaultValue" : "INITIAL",
+      "description" : "Optional startup mode for CDC source, valid enumerations are \"initial\", \"earliest\", \"latest\"",
+      "optionValues" : [ "INITIAL", "EARLIEST", "LATEST" ]
+    }, {
+      "key" : "stop.mode",
+      "type" : "enum<StopMode>",
+      "defaultValue" : "NEVER",
+      "description" : "Optional stop mode for CDC source, valid enumerations are \"never\"",
+      "optionValues" : [ "NEVER" ]
+    }, {
+      "key" : "parallelism",
+      "type" : "int",
+      "defaultValue" : 1,
+      "description" : "When parallelism is not specified in connector, the parallelism in env is used by default. When parallelism is specified, it will override the parallelism in env."
+    } ]
   } ]
 }

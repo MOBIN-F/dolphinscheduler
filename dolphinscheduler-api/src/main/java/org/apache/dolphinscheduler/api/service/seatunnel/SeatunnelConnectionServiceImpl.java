@@ -17,7 +17,9 @@
 
 package org.apache.dolphinscheduler.api.service.seatunnel;
 
+import org.apache.dolphinscheduler.ai.config.AiProperties;
 import org.apache.dolphinscheduler.ai.connection.BrowseNode;
+import org.apache.dolphinscheduler.ai.connection.CdcSource;
 import org.apache.dolphinscheduler.ai.connection.ConnectionBrowser;
 import org.apache.dolphinscheduler.ai.connection.ConnectionField;
 import org.apache.dolphinscheduler.ai.connection.ConnectionSelection;
@@ -26,6 +28,7 @@ import org.apache.dolphinscheduler.ai.connection.ConnectionType;
 import org.apache.dolphinscheduler.ai.connection.DescribedField;
 import org.apache.dolphinscheduler.ai.connection.KafkaConsumerGroups;
 import org.apache.dolphinscheduler.ai.connection.ObjectDescription;
+import org.apache.dolphinscheduler.api.dto.seatunnel.CdcCheckItem;
 import org.apache.dolphinscheduler.api.dto.seatunnel.ConnectionContextRequest;
 import org.apache.dolphinscheduler.api.dto.seatunnel.ConnectionSelectionRequest;
 import org.apache.dolphinscheduler.api.dto.seatunnel.DescribedObject;
@@ -66,6 +69,7 @@ import java.util.stream.Collectors;
 
 import lombok.extern.slf4j.Slf4j;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -93,15 +97,25 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
     private final UserDao userDao;
     private final TaskDefinitionMapper taskDefinitionMapper;
     private final List<ConnectionBrowser> browsers;
+    private final String cdcServerTimeZone;
 
     public SeatunnelConnectionServiceImpl(SeatunnelConnectionDao connectionDao,
                                           SeatunnelConnectionUserDao connectionUserDao, UserDao userDao,
                                           TaskDefinitionMapper taskDefinitionMapper, List<ConnectionBrowser> browsers) {
+        this(connectionDao, connectionUserDao, userDao, taskDefinitionMapper, browsers, new AiProperties());
+    }
+
+    @Autowired
+    public SeatunnelConnectionServiceImpl(SeatunnelConnectionDao connectionDao,
+                                          SeatunnelConnectionUserDao connectionUserDao, UserDao userDao,
+                                          TaskDefinitionMapper taskDefinitionMapper, List<ConnectionBrowser> browsers,
+                                          AiProperties aiProperties) {
         this.connectionDao = connectionDao;
         this.connectionUserDao = connectionUserDao;
         this.userDao = userDao;
         this.taskDefinitionMapper = taskDefinitionMapper;
         this.browsers = browsers;
+        this.cdcServerTimeZone = aiProperties.getSeatunnel().getCdcServerTimeZone();
     }
 
     @Override
@@ -114,6 +128,8 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
             item.put("roles", type.roles());
             item.put("objectKind", type.objectKind());
             item.put("autoCreateTable", type.autoCreateTable());
+            // A source read by change data capture
+            item.put("cdc", ConnectionSelection.supportsCdc(type));
             item.put("fields", type.fields());
             types.add(item);
         }
@@ -282,6 +298,22 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
     }
 
     @Override
+    public List<CdcCheckItem> cdcCheck(User loginUser, String connKey) {
+        org.apache.dolphinscheduler.ai.connection.SeatunnelConnection connection =
+                toConnection(usable(loginUser, connKey));
+        if (!ConnectionSelection.supportsCdc(connection.type())) {
+            throw new ServiceException(Status.SEATUNNEL_CONNECTION_PARAM_INVALID,
+                    connection.type().label() + " has no change data capture");
+        }
+        return browse(connection, browser -> {
+            if (!(browser instanceof JdbcConnectionBrowser)) {
+                throw new IllegalStateException("No JDBC browser for " + connection.type().label());
+            }
+            return ((JdbcConnectionBrowser) browser).cdcCheck(connection);
+        });
+    }
+
+    @Override
     public ResolvedContext resolve(User loginUser, ConnectionContextRequest context, Long taskCode) {
         List<ConnectionSelection> selections = new ArrayList<>();
         Map<String, String> references = new LinkedHashMap<>();
@@ -330,8 +362,15 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
                 && taskCode != null && taskCode > 0
                         ? KafkaConsumerGroups.ofTask(prefix, taskCode)
                         : null;
+        // The replication identity of the job (server-id, slot) is derived from the task
+        CdcSource.Mode cdcMode = CdcSource.modeOf(request.getCdcMode());
+        CdcSource cdc = role == ConnectionType.Role.SOURCE && cdcMode != null
+                && ConnectionSelection.supportsCdc(connection.type())
+                        ? new CdcSource(cdcMode, taskCode != null && taskCode > 0 ? taskCode : null,
+                                cdcServerTimeZone)
+                        : null;
         selections.add(new ConnectionSelection(role, masked(connection), objects, request.getNewTable(),
-                request.getPath(), request.getFileFormat(), descriptions, consumerGroup));
+                request.getPath(), request.getFileFormat(), descriptions, consumerGroup, cdc));
     }
 
     @Override

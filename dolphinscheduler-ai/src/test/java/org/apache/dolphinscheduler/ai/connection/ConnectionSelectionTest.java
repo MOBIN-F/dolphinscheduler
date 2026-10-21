@@ -411,4 +411,131 @@ public class ConnectionSelectionTest {
                 ConnectionSelection.tunedJdbcParams(ConnectionType.MYSQL, Role.SINK,
                         "?useSSL=false&rewriteBatchedStatements=false&"));
     }
+
+    @Test
+    public void testSourceKeyFields() {
+        SeatunnelConnection kafka = new SeatunnelConnection("k", "Kafka", ConnectionType.KAFKA,
+                Map.of("bootstrap_servers", "k1:9092", "security_protocol", "PLAINTEXT"), Map.of());
+        ConnectionSelection source = new ConnectionSelection(Role.SOURCE, kafka, List.of("orders"), null, null, null,
+                List.of(new ObjectDescription("orders", "json", List.of(
+                        new DescribedField("order_id", "string", false, true, "", ""),
+                        new DescribedField("amount", "double", true, false, "", "")), null, "", List.of())));
+        Assertions.assertEquals(List.of("order_id"), source.keyFields());
+        String prompt = source.toPrompt();
+        Assertions.assertTrue(prompt.contains("The key of the source rows is [order_id]"), prompt);
+        Assertions.assertTrue(prompt.contains("primaryKey { name = \"pk\", columnNames = [\"order_id\"] }"), prompt);
+        Assertions.assertTrue(prompt.contains("- order_id: string, primary key"), prompt);
+        // Without a key, and on the sink side, nothing is said
+        ConnectionSelection plain = new ConnectionSelection(Role.SOURCE, kafka, List.of("orders"), null, null, null,
+                List.of(new ObjectDescription("orders", "json", List.of(
+                        new DescribedField("amount", "double", true, false, "", "")), null, "", List.of())));
+        Assertions.assertFalse(plain.toPrompt().contains("The key of the source rows"));
+        Assertions.assertEquals(List.of(), new ConnectionSelection(Role.SINK, kafka, List.of("out"), null, null, null,
+                source.descriptions()).keyFields());
+
+        // The primary key of the schema passes the local validation
+        String config = "env { job.mode = \"BATCH\" }\n"
+                + "source { Kafka { bootstrap.servers = \"k1:9092\", topic = \"orders\", plugin_output = \"t\",\n"
+                + "schema { fields { order_id = string, amount = double }\n"
+                + "primaryKey { name = \"pk\", columnNames = [order_id] } } } }\n"
+                + "sink { Console { plugin_input = \"t\" } }";
+        ConnectorMetadataRepository repository = ConnectorMetadataRepository.load("", "2.3.13");
+        Assertions.assertTrue(new HoconValidator(repository).validate(config).valid(),
+                new HoconValidator(repository).validate(config).describe());
+        // The columns with a length as well
+        String columns = config.replace("fields { order_id = string, amount = double }",
+                "columns = [{ name = order_id, type = string, columnLength = 255, nullable = false }, "
+                        + "{ name = amount, type = double }]");
+        Assertions.assertTrue(new HoconValidator(repository).validate(columns).valid(),
+                new HoconValidator(repository).validate(columns).describe());
+        Assertions.assertTrue(prompt.contains("columnLength = 255"), prompt);
+    }
+
+    private static final SeatunnelConnection CDC_MYSQL = new SeatunnelConnection("shop", "Shop", ConnectionType.MYSQL,
+            Map.of("host", "m", "port", "3306", "database", "shop", "username", "cdc", "jdbc_params",
+                    "useSSL=false&serverTimezone=UTC"),
+            Map.of("password", MASK));
+
+    @Test
+    public void testMysqlCdcBlock() {
+        ConnectionSelection initial = new ConnectionSelection(Role.SOURCE, CDC_MYSQL, List.of("shop.orders",
+                "shop.users"), null, null, null, List.of(), null,
+                new CdcSource(CdcSource.Mode.INITIAL, 7L, "Asia/Shanghai"));
+        Assertions.assertEquals("MySQL-CDC", initial.connector());
+        String prompt = initial.toPrompt();
+        Assertions.assertTrue(
+                prompt.contains("base-url = \"jdbc:mysql://m:3306/shop?useSSL=false&serverTimezone=UTC\""),
+                prompt);
+        Assertions.assertTrue(prompt.contains("database-names = [\"shop\"]"), prompt);
+        Assertions.assertTrue(prompt.contains("table-names = [\"shop.orders\", \"shop.users\"]"), prompt);
+        Assertions.assertTrue(prompt.contains("startup.mode = \"initial\""), prompt);
+        Assertions.assertTrue(prompt.contains("server-id = \"100112-100127\""), prompt);
+        // The time zone of the platform, not the serverTimezone of the connection
+        Assertions.assertTrue(prompt.contains("server-time-zone = \"Asia/Shanghai\""), prompt);
+        Assertions.assertTrue(prompt.contains("password = \"${stconn.shop.password}\""), prompt);
+        Assertions.assertTrue(prompt.contains("job.mode = \"STREAMING\""), prompt);
+        Assertions.assertFalse(prompt.contains("fetch_size") || prompt.contains("useCursorFetch"), prompt);
+
+        String incremental = new ConnectionSelection(Role.SOURCE, CDC_MYSQL, List.of("shop.orders"), null, null,
+                null, List.of(), null, new CdcSource(CdcSource.Mode.INCREMENTAL, null, "Asia/Shanghai")).toPrompt();
+        Assertions.assertTrue(incremental.contains("startup.mode = \"latest\""), incremental);
+        // Without the task, the LLM writes a unique server-id
+        Assertions.assertFalse(incremental.contains("server-id ="), incremental);
+
+        // The existing rows only: a Jdbc batch job
+        ConnectionSelection snapshot = new ConnectionSelection(Role.SOURCE, CDC_MYSQL, List.of("shop.orders"), null,
+                null, null, List.of(), null, new CdcSource(CdcSource.Mode.SNAPSHOT, 7L, "Asia/Shanghai"));
+        Assertions.assertEquals("Jdbc", snapshot.connector());
+        Assertions.assertTrue(snapshot.toPrompt().contains("a BATCH job reading the tables"), snapshot.toPrompt());
+        // Not for a sink nor another type
+        Assertions.assertNull(new ConnectionSelection(Role.SINK, CDC_MYSQL, List.of("shop.orders"), null, null, null,
+                List.of(), null, new CdcSource(CdcSource.Mode.INITIAL, 7L, "Asia/Shanghai")).cdc());
+    }
+
+    @Test
+    public void testPostgresCdcBlock() {
+        SeatunnelConnection pg = new SeatunnelConnection("pg", "PG", ConnectionType.POSTGRESQL,
+                Map.of("host", "pg", "port", "5432", "database", "dw", "username", "cdc"), Map.of("password", MASK));
+        ConnectionSelection source = new ConnectionSelection(Role.SOURCE, pg, List.of("public.orders"), null, null,
+                null, List.of(), null, new CdcSource(CdcSource.Mode.INITIAL, 7L, "Asia/Shanghai"));
+        Assertions.assertEquals("Postgres-CDC", source.connector());
+        String prompt = source.toPrompt();
+        Assertions.assertTrue(prompt.contains("base-url = \"jdbc:postgresql://pg:5432/dw\""), prompt);
+        Assertions.assertTrue(prompt.contains("table-names = [\"dw.public.orders\"]"), prompt);
+        Assertions.assertTrue(prompt.contains("slot.name = \"ds_seatunnel_7\""), prompt);
+        Assertions.assertTrue(prompt.contains("decoding.plugin.name = \"pgoutput\""), prompt);
+        Assertions.assertFalse(prompt.contains("server-time-zone"), prompt);
+        // The slot stays when the job stops
+        Assertions.assertTrue(prompt.contains("pg_drop_replication_slot('ds_seatunnel_7')"), prompt);
+    }
+
+    @Test
+    public void testCdcConfigIsValid() {
+        ConnectorMetadataRepository repository = ConnectorMetadataRepository.load("", "2.3.13");
+        for (CdcSource.Mode mode : List.of(CdcSource.Mode.INITIAL, CdcSource.Mode.INCREMENTAL)) {
+            for (SeatunnelConnection connection : List.of(CDC_MYSQL, new SeatunnelConnection("pg", "PG",
+                    ConnectionType.POSTGRESQL, Map.of("host", "pg", "port", "5432", "database", "dw", "username", "u"),
+                    Map.of("password", MASK)))) {
+                ConnectionSelection source = new ConnectionSelection(Role.SOURCE, connection,
+                        List.of(connection.type() == ConnectionType.MYSQL ? "shop.orders" : "public.orders"), null,
+                        null, null, List.of(), null, new CdcSource(mode, 7L, "Asia/Shanghai"));
+                String config = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000 }\n"
+                        + "source { " + source.connector() + " {\n" + String.join("\n", source.options())
+                        + "\nplugin_output = \"t\"\n} }\nsink { Console { plugin_input = \"t\" } }";
+                Assertions.assertTrue(new HoconValidator(repository).validate(config).valid(),
+                        config + "\n" + new HoconValidator(repository).validate(config).describe());
+            }
+        }
+    }
+
+    @Test
+    public void testCdcIdentity() {
+        CdcSource cdc = new CdcSource(CdcSource.Mode.INITIAL, 1_234_567L, "Asia/Shanghai");
+        // The task code modulo one million, 16 ids per task
+        Assertions.assertEquals("3853072-3853087", cdc.serverIdRange());
+        Assertions.assertEquals("ds_seatunnel_1234567", cdc.slotName());
+        Assertions.assertEquals(CdcSource.Mode.SNAPSHOT, CdcSource.modeOf("snapshot"));
+        Assertions.assertNull(CdcSource.modeOf(""));
+        Assertions.assertNull(CdcSource.modeOf("other"));
+    }
 }

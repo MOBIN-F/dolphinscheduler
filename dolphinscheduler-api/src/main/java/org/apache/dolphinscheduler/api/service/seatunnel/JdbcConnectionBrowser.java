@@ -25,6 +25,7 @@ import org.apache.dolphinscheduler.ai.connection.DatabricksUrl;
 import org.apache.dolphinscheduler.ai.connection.DescribedField;
 import org.apache.dolphinscheduler.ai.connection.ObjectDescription;
 import org.apache.dolphinscheduler.ai.connection.SeatunnelConnection;
+import org.apache.dolphinscheduler.api.dto.seatunnel.CdcCheckItem;
 import org.apache.dolphinscheduler.common.utils.JSONUtils;
 import org.apache.dolphinscheduler.plugin.datasource.api.utils.DataSourceUtils;
 import org.apache.dolphinscheduler.spi.datasource.ConnectionParam;
@@ -261,6 +262,121 @@ public class JdbcConnectionBrowser implements ConnectionBrowser {
             }
         }
         return fields;
+    }
+
+    /**
+     * @return the prerequisites of change data capture on the database of a MySQL or PostgreSQL connection
+     */
+    public List<CdcCheckItem> cdcCheck(SeatunnelConnection connection) throws SQLException {
+        try (Connection jdbc = connect(connection)) {
+            return connection.type() == ConnectionType.MYSQL ? mysqlCdcCheck(jdbc, connection)
+                    : postgresCdcCheck(jdbc, connection);
+        }
+    }
+
+    static List<CdcCheckItem> mysqlCdcCheck(Connection jdbc, SeatunnelConnection connection) throws SQLException {
+        List<CdcCheckItem> items = new ArrayList<>();
+        String logBin;
+        String format;
+        String rowImage;
+        String timeZone;
+        String systemTimeZone;
+        try (
+                Statement statement = jdbc.createStatement();
+                ResultSet rows = statement.executeQuery("SELECT @@log_bin, @@binlog_format, @@binlog_row_image, "
+                        + "@@time_zone, @@system_time_zone")) {
+            rows.next();
+            logBin = rows.getString(1);
+            format = rows.getString(2);
+            rowImage = rows.getString(3);
+            timeZone = rows.getString(4);
+            systemTimeZone = rows.getString(5);
+        }
+        boolean binlog = "1".equals(logBin) || "ON".equalsIgnoreCase(logBin);
+        items.add(item("log_bin", binlog, logBin, "log_bin = ON (my.cnf, restart MySQL)"));
+        items.add(item("binlog_format", "ROW".equalsIgnoreCase(format), format, "SET GLOBAL binlog_format = 'ROW'"));
+        items.add(item("binlog_row_image", "FULL".equalsIgnoreCase(rowImage), rowImage,
+                "SET GLOBAL binlog_row_image = 'FULL'"));
+        List<String> grants = new ArrayList<>();
+        try (
+                Statement statement = jdbc.createStatement();
+                ResultSet rows = statement.executeQuery("SHOW GRANTS FOR CURRENT_USER")) {
+            while (rows.next()) {
+                grants.add(rows.getString(1).toUpperCase(Locale.ROOT));
+            }
+        }
+        boolean all = grants.stream().anyMatch(grant -> grant.contains("ALL PRIVILEGES ON *.*"));
+        List<String> missing = new ArrayList<>();
+        for (String privilege : new String[]{"REPLICATION SLAVE", "REPLICATION CLIENT", "SELECT"}) {
+            if (!all && grants.stream().noneMatch(grant -> grant.contains(privilege))) {
+                missing.add(privilege);
+            }
+        }
+        items.add(item("replication_grant", missing.isEmpty(), String.join(", ", missing),
+                "GRANT SELECT, RELOAD, SHOW DATABASES, REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO '"
+                        + connection.param("username") + "'@'%'"));
+        // MySQL-CDC reads the temporal values with server-time-zone = Asia/Shanghai
+        String zone = "SYSTEM".equalsIgnoreCase(timeZone) ? systemTimeZone : timeZone;
+        boolean shanghai = zone != null && (zone.equals("+08:00") || zone.equalsIgnoreCase("Asia/Shanghai")
+                || zone.equalsIgnoreCase("PRC") || zone.equalsIgnoreCase("CST") || zone.equals("+08"));
+        items.add(new CdcCheckItem("time_zone", shanghai ? CdcCheckItem.OK : CdcCheckItem.WARNING, zone,
+                shanghai ? "" : "ai.seatunnel.cdc-server-time-zone"));
+        return items;
+    }
+
+    static List<CdcCheckItem> postgresCdcCheck(Connection jdbc, SeatunnelConnection connection) throws SQLException {
+        List<CdcCheckItem> items = new ArrayList<>();
+        String walLevel;
+        try (Statement statement = jdbc.createStatement(); ResultSet rows = statement.executeQuery("SHOW wal_level")) {
+            rows.next();
+            walLevel = rows.getString(1);
+        }
+        items.add(item("wal_level", "logical".equalsIgnoreCase(walLevel), walLevel,
+                "ALTER SYSTEM SET wal_level = logical (restart PostgreSQL)"));
+        boolean replication;
+        boolean superuser;
+        try (
+                Statement statement = jdbc.createStatement();
+                ResultSet rows = statement.executeQuery(
+                        "SELECT rolreplication, rolsuper FROM pg_roles WHERE rolname = current_user")) {
+            rows.next();
+            replication = rows.getBoolean(1);
+            superuser = rows.getBoolean(2);
+        }
+        String user = connection.param("username");
+        items.add(item("replication_role", replication || superuser, String.valueOf(replication || superuser),
+                "ALTER ROLE \"" + user + "\" REPLICATION"));
+        int used;
+        int max;
+        try (
+                Statement statement = jdbc.createStatement();
+                ResultSet rows = statement.executeQuery("SELECT (SELECT count(*) FROM pg_replication_slots), "
+                        + "current_setting('max_replication_slots')::int")) {
+            rows.next();
+            used = rows.getInt(1);
+            max = rows.getInt(2);
+        }
+        items.add(item("replication_slots", used < max, used + "/" + max,
+                "max_replication_slots (postgresql.conf, restart PostgreSQL), or drop the unused slots with "
+                        + "pg_drop_replication_slot"));
+        // pgoutput reads a publication: created by Debezium for a superuser only
+        int publications;
+        try (
+                Statement statement = jdbc.createStatement();
+                ResultSet rows = statement.executeQuery(
+                        "SELECT count(*) FROM pg_publication WHERE pubname = 'dbz_publication'")) {
+            rows.next();
+            publications = rows.getInt(1);
+        }
+        boolean publication = superuser || publications > 0;
+        items.add(item("publication", publication, publications > 0 ? "dbz_publication" : "",
+                "CREATE PUBLICATION dbz_publication FOR ALL TABLES (as a superuser)"));
+        return items;
+    }
+
+    private static CdcCheckItem item(String name, boolean ok, String value, String hint) {
+        return new CdcCheckItem(name, ok ? CdcCheckItem.OK : CdcCheckItem.ERROR, value == null ? "" : value,
+                ok ? "" : hint);
     }
 
     /**

@@ -21,6 +21,7 @@ import org.apache.dolphinscheduler.ai.connection.BrowseNode;
 import org.apache.dolphinscheduler.ai.connection.ConnectionSelection;
 import org.apache.dolphinscheduler.ai.connection.ConnectionToolBackend;
 import org.apache.dolphinscheduler.ai.connection.ObjectDescription;
+import org.apache.dolphinscheduler.api.dto.seatunnel.CdcCheckItem;
 import org.apache.dolphinscheduler.api.dto.seatunnel.ConnectionContextRequest;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelConnectionRequest;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelConnectionVO;
@@ -104,4 +105,9 @@ public interface SeatunnelConnectionService {
      * of the synchronization relations), never returned to a client.
      */
     List<org.apache.dolphinscheduler.ai.connection.SeatunnelConnection> allConnections();
+
+    /**
+     * @return the prerequisites of change data capture on the database of a MySQL or PostgreSQL connection
+     */
+    List<CdcCheckItem> cdcCheck(User loginUser, String connKey);
 }

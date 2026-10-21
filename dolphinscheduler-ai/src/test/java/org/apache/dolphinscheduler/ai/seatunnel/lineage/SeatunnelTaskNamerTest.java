@@ -100,4 +100,16 @@ public class SeatunnelTaskNamerTest {
         Assertions.assertNull(SeatunnelTaskNamer.name("source { Jdbc {"));
         Assertions.assertNull(SeatunnelTaskNamer.name("source { FakeSource {} }"));
     }
+
+    @Test
+    public void testPostgresCdc() {
+        String config = "env { job.mode = \"STREAMING\" }\nsource { Postgres-CDC {\n"
+                + " base-url = \"jdbc:postgresql://pg:5432/dw\"\n table-names = [\"dw.public.orders\"] } }\n"
+                + "sink { Jdbc { url = \"jdbc:mysql://db:3306/dw\", table = \"orders\" } }";
+        Assertions.assertEquals("postgrescdc_orders_to_mysql_orders_stream", SeatunnelTaskNamer.name(config));
+        ParsedJob job = SeatunnelLineageParser.parse(config);
+        Assertions.assertEquals("POSTGRESQL", job.sources().get(0).category());
+        Assertions.assertEquals("orders", job.sources().get(0).objects().get(0).table().table());
+        Assertions.assertEquals("public", job.sources().get(0).objects().get(0).table().schema());
+    }
 }
