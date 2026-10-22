@@ -232,6 +232,7 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | 用了 `ai.seatunnel.metadata-path` 后 AI 说没有 MySQL-CDC | 该文件是自己导出的连接器目录，不含 CDC。用 `tools/seatunnel-metadata-exporter/export.sh <SEATUNNEL_HOME> <文件>` 在有 CDC jar 的 SeaTunnel 上重新导出 |
 | CDC 作业的时间字段差了几个小时 | MySQL-CDC 按 `server-time-zone` 读取时间，平台默认写 `Asia/Shanghai`。数据库不是上海时间时，在 `application.yaml` 中设置 `ai.seatunnel.cdc-server-time-zone` |
 | CDC 选“只全量”生成的是 Jdbc 作业 | SeaTunnel 2.3.13 的 CDC 读完快照后，要等到新的 binlog 事件才会结束，表没有变更时作业不会停止，所以“只全量”用 Jdbc 批量读取，读完自动结束 |
+| 勾选“同步表结构变更”后，生成的配置去掉了 Sql 等转换 | SeaTunnel 2.3.13 只有 MySQL-CDC 支持同步 DDL（新增、修改、删除、重命名字段），并且来源必须直接写入 Jdbc 的 MySQL / PostgreSQL 目标；中间有转换时，作业会在第一个 DDL 时失败，之后的数据丢失。需要改名或类型转换时，不能同时开启这个选项 |
 | PostgreSQL 磁盘被 WAL 占满 | 每个 Postgres-CDC 任务有自己的复制槽 `ds_seatunnel_<任务code>`，作业停止后复制槽仍保留，PostgreSQL 会为它保留 WAL。任务下线不再使用时，执行 `SELECT pg_drop_replication_slot('ds_seatunnel_<任务code>')` 删除；用 `SELECT slot_name, active FROM pg_replication_slots` 查看 |
 | 选择 CDC 后提示“账号缺少权限”“binlog_format 不是 ROW”等 | 数据库不满足 CDC 条件，把鼠标移到红色标签上可以看到需要执行的语句，由 DBA 处理后重新选择一次连接即可重新检查 |
 | AI 生成的作业 url 比连接里多了几个 JDBC 参数 | 调优规则在用户参数后补齐推荐参数：MySQL 读取 `useCursorFetch=true`、`zeroDateTimeBehavior=convertToNull`，MySQL 写入 `rewriteBatchedStatements=true`，PostgreSQL 写入 `reWriteBatchedInserts=true`，读取时设置 `fetch_size = 10000`。连接里写了的同名参数优先，例如不希望零日期读成 NULL 时，在“JDBC 参数”中写 `zeroDateTimeBehavior=EXCEPTION`；时区、SSL 只使用连接里的值 |

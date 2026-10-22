@@ -110,6 +110,7 @@ public final class SeatunnelTuner {
         tuneKeys(plugins, connections, items);
         tuneSnapshotOnly(env, streaming, connections, items);
         tuneCdcSink(plugins, connections, items);
+        tuneSchemaChanges(plugins, connections, items);
         if (streaming) {
             Long interval = number(env, "checkpoint.interval");
             if (interval == null || interval < 10_000L || interval > 60_000L) {
@@ -302,6 +303,43 @@ public final class SeatunnelTuner {
             if (!config.hasPath("decoding.plugin.name")) {
                 items.add(new TuningItem(source.location(), "decoding.plugin.name", "\"pgoutput\"",
                         "the logical decoding plugin built into PostgreSQL 10+", false));
+            }
+        }
+    }
+
+    /**
+     * The DDL of the source applied to the sink (verified with SeaTunnel 2.3.13): MySQL-CDC straight into a Jdbc sink
+     * of MySQL or PostgreSQL. A transform in between fails the job on the first DDL and the rows after it are lost.
+     */
+    private void tuneSchemaChanges(List<Plugin> plugins, List<ConnectionSelection> selections,
+                                   List<TuningItem> items) {
+        if (selections.stream().noneMatch(item -> item.role() == Role.SOURCE && item.schemaChanges())) {
+            return;
+        }
+        for (Plugin plugin : plugins) {
+            Config config = plugin.config();
+            if (plugin.section().equals("source") && plugin.name().equalsIgnoreCase("MySQL-CDC")
+                    && !"true".equalsIgnoreCase(string(config, "schema-changes.enabled"))) {
+                items.add(new TuningItem(plugin.location(), "schema-changes.enabled", "true",
+                        "the DDL of the source tables is applied to the sink tables, as selected", true));
+            }
+            if (plugin.section().equals("transform")) {
+                items.add(new TuningItem(plugin.location(), "(the transform)", "removed, the source written "
+                        + "straight to the sink",
+                        "with the schema changes a transform fails the job on the first DDL and loses the rows after "
+                                + "it",
+                        true));
+            }
+            if (plugin.section().equals("sink")) {
+                String url = string(config, "url");
+                boolean jdbc = plugin.name().equalsIgnoreCase("Jdbc") && (isUrl(url, "mysql")
+                        || isUrl(url, "postgresql"));
+                if (!jdbc) {
+                    items.add(new TuningItem(plugin.location(), "(the sink)", "a Jdbc sink of MySQL or PostgreSQL",
+                            "the schema changes are applied by a Jdbc sink of MySQL or PostgreSQL; " + plugin.name()
+                                    + " may not apply them",
+                            false));
+                }
             }
         }
     }

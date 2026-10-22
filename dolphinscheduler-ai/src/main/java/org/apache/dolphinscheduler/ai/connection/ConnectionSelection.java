@@ -73,6 +73,13 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
     }
 
     /**
+     * @return whether the DDL of the source tables is applied to the sink tables: MySQL-CDC only
+     */
+    public boolean schemaChanges() {
+        return capturesChanges() && cdc.schemaChanges() && connection.type() == ConnectionType.MYSQL;
+    }
+
+    /**
      * @return whether the job reads the changes with MySQL-CDC or Postgres-CDC
      */
     public boolean capturesChanges() {
@@ -210,6 +217,13 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                                         ? "<slot>"
                                         : cdc.slotName())
                                 + "'), otherwise PostgreSQL keeps the WAL for it."
+                        : "")
+                + (schemaChanges()
+                        ? " The DDL of the source tables (add, modify, drop or rename a column) is applied to the sink "
+                                + "tables (schema-changes.enabled = true): write the source straight to the sink, "
+                                + "WITHOUT any transform (a transform fails the job on the first DDL), into a Jdbc sink "
+                                + "of MySQL or PostgreSQL with the same column names; if the user needs a rename or a "
+                                + "conversion, explain that it can not be combined with the schema changes."
                         : "")
                 + "\n";
     }
@@ -417,6 +431,9 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
             }
             if (cdc.serverTimeZone() != null && !cdc.serverTimeZone().isEmpty()) {
                 lines.add("server-time-zone = " + quote(cdc.serverTimeZone()));
+            }
+            if (cdc.schemaChanges()) {
+                lines.add("schema-changes.enabled = true");
             }
         } else {
             if (cdc.slotName() != null) {

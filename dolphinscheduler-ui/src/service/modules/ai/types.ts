@@ -72,6 +72,8 @@ interface ConnectionSelectionReq {
   descriptions?: Omit<ObjectDescription, 'samples'>[]
   // A MySQL or PostgreSQL source read by change data capture, empty for a Jdbc read
   cdcMode?: CdcMode
+  // With CDC of MySQL: apply the DDL of the source tables to the sink tables
+  schemaChanges?: boolean
 }
 
 interface ConnectionContextReq {

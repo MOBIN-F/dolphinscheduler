@@ -21,30 +21,64 @@ import java.util.Locale;
 
 /**
  * A MySQL or PostgreSQL source read by change data capture.
- *
- * @param mode           what is synchronized
- * @param taskCode       the task of the job, its replication identity (server-id, slot name) is derived from it;
- *                       null when the task is not saved yet
- * @param serverTimeZone the time zone of the MySQL server for the temporal values of the binlog
  */
-public record CdcSource(Mode mode,Long taskCode,String serverTimeZone){
+public final class CdcSource {
 
-/**
- * The size of the server-id range of a MySQL job: the readers of the job have one id each.
- */
-public static final int SERVER_ID_RANGE=16;
-
-public enum Mode {
-
-    /** The existing rows, then the changes */
-    INITIAL,
-    /** The changes from now on */
-    INCREMENTAL,
     /**
-     * The existing rows only: read with Jdbc, a CDC source of SeaTunnel 2.3.13 does not end after the snapshot
-     * when no change comes (stop.mode = latest waits for a binlog event)
+     * The size of the server-id range of a MySQL job: the readers of the job have one id each.
      */
-    SNAPSHOT
+    public static final int SERVER_ID_RANGE = 16;
+
+    public enum Mode {
+        /** The existing rows, then the changes */
+        INITIAL,
+        /** The changes from now on */
+        INCREMENTAL,
+        /**
+         * The existing rows only: read with Jdbc, a CDC source of SeaTunnel 2.3.13 does not end after the snapshot
+         * when no change comes (stop.mode = latest waits for a binlog event)
+         */
+        SNAPSHOT
+    }
+
+    private final Mode mode;
+    private final Long taskCode;
+    private final String serverTimeZone;
+    private final boolean schemaChanges;
+
+    public CdcSource(Mode mode, Long taskCode, String serverTimeZone) {
+        this(mode, taskCode, serverTimeZone, false);
+    }
+
+    /**
+     * @param mode           what is synchronized
+     * @param taskCode       the task of the job, its replication identity (server-id, slot name) is derived from it;
+     *                       null when the task is not saved yet
+     * @param serverTimeZone the time zone of the MySQL server for the temporal values of the binlog
+     * @param schemaChanges  whether the DDL of the source tables (add, modify, drop or rename a column) is applied
+     *                       to the sink tables too: MySQL-CDC only, the job has no transform
+     */
+    public CdcSource(Mode mode, Long taskCode, String serverTimeZone, boolean schemaChanges) {
+        this.mode = mode;
+        this.taskCode = taskCode;
+        this.serverTimeZone = serverTimeZone;
+        this.schemaChanges = schemaChanges;
+    }
+
+    public Mode mode() {
+        return mode;
+    }
+
+    public Long taskCode() {
+        return taskCode;
+    }
+
+    public String serverTimeZone() {
+        return serverTimeZone;
+    }
+
+    public boolean schemaChanges() {
+        return schemaChanges;
     }
 
     /**

@@ -625,6 +625,36 @@ export default defineComponent({
       ))
     }
 
+    /**
+     * The DDL of the source applied to the sink: MySQL-CDC only (SeaTunnel 2.3.13)
+     */
+    const renderSchemaChanges = (role: ConnectionRole) => {
+      const item = props.context.selection(role)
+      const mysql = props.context.typeOf(item.connectionKey)?.type === 'MYSQL'
+      return (
+        <NTooltip>
+          {{
+            trigger: () => (
+              <NCheckbox
+                size='small'
+                disabled={props.readonly || !mysql}
+                checked={mysql && item.schemaChanges}
+                onUpdateChecked={(checked: boolean) =>
+                  props.context.setSchemaChanges(role, checked)
+                }
+              >
+                {t('project.node.ai_cdc_schema_changes')}
+              </NCheckbox>
+            ),
+            default: () =>
+              mysql
+                ? t('project.node.ai_cdc_schema_changes_tip')
+                : t('project.node.ai_cdc_schema_changes_unsupported')
+          }}
+        </NTooltip>
+      )
+    }
+
     const renderCdc = (role: ConnectionRole) => {
       const item = props.context.selection(role)
       return (
@@ -675,6 +705,9 @@ export default defineComponent({
               ))}
             </NRadioGroup>
           )}
+          {item.cdcMode &&
+            item.cdcMode !== 'SNAPSHOT' &&
+            renderSchemaChanges(role)}
           {item.cdcMode && item.cdcMode !== 'SNAPSHOT' && renderCdcChecks(role)}
         </div>
       )

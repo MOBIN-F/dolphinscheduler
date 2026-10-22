@@ -705,6 +705,12 @@ export default {
     ai_cdc_summary_initial: 'CDC 全量+增量',
     ai_cdc_summary_incremental: 'CDC 只增量',
     ai_cdc_summary_snapshot: '只全量',
+    ai_cdc_schema_changes: '同步表结构变更',
+    ai_cdc_schema_changes_tip:
+      '来源表新增、修改、删除或重命名字段时，目标表自动做同样的变更。要求来源直接写入目标（中间不能有转换），目标为 MySQL 或 PostgreSQL',
+    ai_cdc_schema_changes_unsupported:
+      'Postgres-CDC 暂不支持同步表结构变更，只有 MySQL-CDC 支持',
+    ai_cdc_summary_schema_changes: '同步表结构变更',
     ai_cdc_checks_ok: '✓ 已满足 CDC 条件',
     ai_cdc_check_log_bin: '未开启 binlog',
     ai_cdc_check_log_bin_tip:

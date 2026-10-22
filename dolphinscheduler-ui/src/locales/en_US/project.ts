@@ -728,6 +728,12 @@ export default {
     ai_cdc_summary_initial: 'CDC full + incremental',
     ai_cdc_summary_incremental: 'CDC incremental only',
     ai_cdc_summary_snapshot: 'full only',
+    ai_cdc_schema_changes: 'Sync schema changes',
+    ai_cdc_schema_changes_tip:
+      'When a column of a source table is added, modified, dropped or renamed, the sink table gets the same change. The source is written straight to the sink (no transform), into MySQL or PostgreSQL',
+    ai_cdc_schema_changes_unsupported:
+      'Postgres-CDC does not synchronize the schema changes, MySQL-CDC only',
+    ai_cdc_summary_schema_changes: 'schema changes',
     ai_cdc_checks_ok: '✓ Ready for CDC',
     ai_cdc_check_log_bin: 'binlog is off',
     ai_cdc_check_log_bin_tip:

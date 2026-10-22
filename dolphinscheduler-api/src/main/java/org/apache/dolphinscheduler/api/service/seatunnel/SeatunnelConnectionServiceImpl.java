@@ -367,7 +367,7 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
         CdcSource cdc = role == ConnectionType.Role.SOURCE && cdcMode != null
                 && ConnectionSelection.supportsCdc(connection.type())
                         ? new CdcSource(cdcMode, taskCode != null && taskCode > 0 ? taskCode : null,
-                                cdcServerTimeZone)
+                                cdcServerTimeZone, request.isSchemaChanges())
                         : null;
         selections.add(new ConnectionSelection(role, masked(connection), objects, request.getNewTable(),
                 request.getPath(), request.getFileFormat(), descriptions, consumerGroup, cdc));

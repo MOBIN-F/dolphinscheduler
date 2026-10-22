@@ -69,6 +69,10 @@ export interface RoleSelection {
    */
   cdcMode: CdcMode | null
   /**
+   * With CDC of MySQL: apply the DDL of the source tables to the sink tables
+   */
+  schemaChanges: boolean
+  /**
    * The prerequisites of CDC on the database, checked when CDC is chosen
    */
   cdcChecks: CdcCheckItem[]
@@ -89,6 +93,7 @@ const emptySelection = (): RoleSelection => ({
   descriptions: [],
   keyFields: [],
   cdcMode: null,
+  schemaChanges: false,
   cdcChecks: [],
   cdcChecking: false,
   describing: false,
@@ -179,7 +184,11 @@ export function useConnectionContext(
         : ''
     const cdc =
       role === 'SOURCE' && item.cdcMode
-        ? ' · ' + t('project.node.ai_cdc_summary_' + item.cdcMode.toLowerCase())
+        ? ' · ' +
+          t('project.node.ai_cdc_summary_' + item.cdcMode.toLowerCase()) +
+          (schemaChangesOf(item)
+            ? ' · ' + t('project.node.ai_cdc_summary_schema_changes')
+            : '')
         : ''
     return conn.name + (target ? ' / ' + target : '') + keys + cdc
   }
@@ -240,6 +249,20 @@ export function useConnectionContext(
     }
   }
 
+  /**
+   * The DDL is synchronized by MySQL-CDC only, not for a full copy
+   */
+  const schemaChangesOf = (item: RoleSelection) =>
+    item.schemaChanges &&
+    !!item.cdcMode &&
+    item.cdcMode !== 'SNAPSHOT' &&
+    typeOf(item.connectionKey)?.type === 'MYSQL'
+
+  const setSchemaChanges = (role: ConnectionRole, enabled: boolean) => {
+    selection(role).schemaChanges = enabled
+    onChanged(role, summary(role))
+  }
+
   const setCdcMode = (role: ConnectionRole, mode: CdcMode | null) => {
     const item = selection(role)
     item.cdcMode = mode
@@ -272,6 +295,7 @@ export function useConnectionContext(
       fileFormat:
         typeOf(item.connectionKey)?.type === 'S3' ? item.fileFormat : undefined,
       cdcMode: (role === 'SOURCE' && item.cdcMode) || undefined,
+      schemaChanges: (role === 'SOURCE' && schemaChangesOf(item)) || undefined,
       // The raw samples are not sent to the AI and not saved; the source keys are the ones of the user
       descriptions: item.descriptions.map((description) => ({
         ...description,
@@ -313,6 +337,7 @@ export function useConnectionContext(
       item.descriptions = (saved.descriptions || []) as ObjectDescription[]
       item.keyFields = describedKeys(item.descriptions)
       item.cdcMode = saved.cdcMode || null
+      item.schemaChanges = !!saved.schemaChanges
     }
     restore('SOURCE', context?.source)
     restore('SINK', context?.sink)
@@ -331,6 +356,7 @@ export function useConnectionContext(
     scheduleDescribe,
     setKeyFields,
     setCdcMode,
+    setSchemaChanges,
     checkCdc,
     toContext,
     apply

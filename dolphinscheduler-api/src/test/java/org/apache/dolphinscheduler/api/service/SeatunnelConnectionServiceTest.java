@@ -321,6 +321,10 @@ public class SeatunnelConnectionServiceTest {
         Assertions.assertEquals("Asia/Shanghai", selection.cdc().serverTimeZone());
         Assertions.assertEquals(42L, selection.cdc().taskCode());
         Assertions.assertTrue(selection.toPrompt().contains("server-id = \"100672-100687\""), selection.toPrompt());
+        Assertions.assertFalse(selection.schemaChanges());
+        source.setSchemaChanges(true);
+        Assertions.assertTrue(service.resolve(admin, context, 42L).getSelections().get(0).schemaChanges());
+        source.setSchemaChanges(false);
         // A Jdbc read without the mode, and no CDC for a sink
         source.setCdcMode(null);
         Assertions.assertEquals("Jdbc", service.resolve(admin, context, 42L).getSelections().get(0).connector());

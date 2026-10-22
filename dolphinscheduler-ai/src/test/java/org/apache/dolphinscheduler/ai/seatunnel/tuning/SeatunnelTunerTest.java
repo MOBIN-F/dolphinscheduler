@@ -284,4 +284,34 @@ public class SeatunnelTunerTest {
         Assertions.assertEquals(List.of("source.Postgres-CDC slot.name = \"ds_seatunnel_7\"",
                 "source.Postgres-CDC decoding.plugin.name = \"pgoutput\""), options(config, source));
     }
+
+    @Test
+    public void testSchemaChanges() {
+        ConnectionSelection source = new ConnectionSelection(Role.SOURCE, MYSQL, List.of("shop.orders"), null, null,
+                null, List.of(), null, new CdcSource(CdcSource.Mode.INITIAL, 7L, "Asia/Shanghai", true));
+        String direct = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000 }\n"
+                + "source { MySQL-CDC { base-url = \"jdbc:mysql://db:3306/shop\", table-names = [\"shop.orders\"], "
+                + "startup.mode = initial, server-id = \"100112-100127\", server-time-zone = \"Asia/Shanghai\", "
+                + "schema-changes.enabled = true, plugin_output = t } }\n"
+                + "sink {\n" + TUNED_SINK.replace("    primary_keys", "    plugin_input = t\n    primary_keys") + "}";
+        Assertions.assertEquals(List.of(), options(direct, source));
+        // Not enabled, a transform in between, a sink which may not apply the changes
+        String withTransform = direct.replace("schema-changes.enabled = true, ", "")
+                .replace("sink {",
+                        "transform { Sql { plugin_input = t, plugin_output = u, query = \"select * from t\" } }"
+                                + "\nsink {");
+        List<TuningItem> items = tuner.check(withTransform, List.of(source));
+        Assertions.assertEquals(List.of("source.MySQL-CDC schema-changes.enabled", "transform.Sql (the transform)"),
+                items.stream().map(item -> item.location() + " " + item.option()).collect(Collectors.toList()));
+        Assertions.assertTrue(items.stream().allMatch(TuningItem::required));
+        String kafka = direct.substring(0, direct.indexOf("sink {"))
+                + "sink { Kafka { bootstrap.servers = \"k2:9092\", topic = out, plugin_input = t } }";
+        Assertions.assertTrue(
+                options(kafka, source).contains("sink.Kafka (the sink) = a Jdbc sink of MySQL or PostgreSQL"));
+        // Without the choice nothing is said
+        ConnectionSelection plain = new ConnectionSelection(Role.SOURCE, MYSQL, List.of("shop.orders"), null, null,
+                null, List.of(), null, new CdcSource(CdcSource.Mode.INITIAL, 7L, "Asia/Shanghai"));
+        Assertions.assertTrue(tuner.check(withTransform, List.of(plain)).stream()
+                .noneMatch(item -> item.option().equals("(the transform)")));
+    }
 }

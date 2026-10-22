@@ -538,4 +538,31 @@ public class ConnectionSelectionTest {
         Assertions.assertNull(CdcSource.modeOf(""));
         Assertions.assertNull(CdcSource.modeOf("other"));
     }
+
+    @Test
+    public void testSchemaChanges() {
+        ConnectionSelection source = new ConnectionSelection(Role.SOURCE, CDC_MYSQL, List.of("shop.orders"), null,
+                null, null, List.of(), null, new CdcSource(CdcSource.Mode.INITIAL, 7L, "Asia/Shanghai", true));
+        Assertions.assertTrue(source.schemaChanges());
+        String prompt = source.toPrompt();
+        Assertions.assertTrue(prompt.contains("schema-changes.enabled = true"), prompt);
+        Assertions.assertTrue(prompt.contains("WITHOUT any transform"), prompt);
+        ConnectorMetadataRepository repository = ConnectorMetadataRepository.load("", "2.3.13");
+        String config = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000 }\n"
+                + "source { MySQL-CDC {\n" + String.join("\n", source.options())
+                + "\nplugin_output = \"t\"\n} }\nsink { Console { plugin_input = \"t\" } }";
+        Assertions.assertTrue(new HoconValidator(repository).validate(config).valid(),
+                new HoconValidator(repository).validate(config).describe());
+        // Not for PostgreSQL, the full copy only, nor without the choice
+        SeatunnelConnection pg = new SeatunnelConnection("pg", "PG", ConnectionType.POSTGRESQL,
+                Map.of("host", "pg", "port", "5432", "database", "dw", "username", "u"), Map.of("password", MASK));
+        Assertions.assertFalse(new ConnectionSelection(Role.SOURCE, pg, List.of("public.orders"), null, null, null,
+                List.of(), null, new CdcSource(CdcSource.Mode.INITIAL, 7L, "Asia/Shanghai", true)).schemaChanges());
+        Assertions.assertFalse(new ConnectionSelection(Role.SOURCE, CDC_MYSQL, List.of("shop.orders"), null, null,
+                null, List.of(), null, new CdcSource(CdcSource.Mode.SNAPSHOT, 7L, "Asia/Shanghai", true))
+                        .schemaChanges());
+        String plain = new ConnectionSelection(Role.SOURCE, CDC_MYSQL, List.of("shop.orders"), null, null, null,
+                List.of(), null, new CdcSource(CdcSource.Mode.INITIAL, 7L, "Asia/Shanghai")).toPrompt();
+        Assertions.assertFalse(plain.contains("schema-changes"), plain);
+    }
 }

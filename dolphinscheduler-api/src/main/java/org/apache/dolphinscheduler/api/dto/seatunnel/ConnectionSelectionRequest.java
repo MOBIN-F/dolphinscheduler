@@ -51,6 +51,11 @@ public class ConnectionSelectionRequest {
     private String cdcMode;
 
     /**
+     * With CDC of MySQL: apply the DDL of the source tables (add, modify, drop or rename a column) to the sink tables
+     */
+    private boolean schemaChanges;
+
+    /**
      * The file format of an S3 sink, e.g. parquet.
      */
     private String fileFormat;
