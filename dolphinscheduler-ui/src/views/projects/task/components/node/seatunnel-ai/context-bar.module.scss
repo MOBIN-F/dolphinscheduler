@@ -144,6 +144,25 @@
   }
 }
 
+// The inputs which are not a choice of the picker: the new table, the S3 directory
+.extra {
+  order: 1;
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 42px;
+
+  > * {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  > :global(.n-checkbox) {
+    flex: 0 0 auto;
+  }
+}
+
 // The key fields of the source: a line under the objects
 .keys {
   order: 2;

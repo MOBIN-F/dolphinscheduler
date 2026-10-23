@@ -763,6 +763,26 @@ export default {
     ai_cdc_check_publication: 'No publication',
     ai_cdc_check_publication_tip:
       'pgoutput needs a publication, only a superuser creates it automatically, ask the DBA to run:',
+    ai_picker_source_placeholder:
+      'Choose the source: connection, database, table or topic...',
+    ai_picker_sink_placeholder:
+      'Choose the sink: connection, database, table...',
+    ai_picker_search: 'Search the connections, databases, tables, topics',
+    ai_picker_search_tip:
+      'Searches what is expanded, Enter loads all the databases of the expanded connections',
+    ai_picker_selected: 'Chosen:',
+    ai_picker_nothing:
+      'Click a connection to choose it, check its tables, topics...',
+    ai_picker_switched:
+      'Switched to the connection {name}, the former choice is cleared',
+    ai_picker_type_name: 'A name which is not listed, Enter to add it',
+    ai_picker_list_failed: 'Can not be listed, type the name below',
+    ai_picker_empty: 'Nothing to choose',
+    ai_picker_new: 'new',
+    ai_picker_choose_database:
+      'Choose the database of the new table above first',
+    ai_picker_ok: 'OK',
+    ai_picker_cancel: 'Cancel',
     ai_context_samples: 'Samples (shown here only, not sent to the AI)',
     ai_context_changed: '{role} changed to: {summary}',
     ai_context_cleared: '{role} cleared',

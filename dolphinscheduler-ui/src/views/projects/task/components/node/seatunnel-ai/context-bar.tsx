@@ -39,6 +39,7 @@ import type {
   DescribedField,
   ObjectDescription
 } from '@/service/modules/seatunnel-connections/types'
+import ConnectionPicker from './connection-picker'
 import { describedFieldNames } from './use-connection-context'
 import type { ConnectionContext } from './use-connection-context'
 import type { AiSession } from '@/components/ai-assistant/use-ai-session'
@@ -81,10 +82,6 @@ export default defineComponent({
     const loading = reactive<Record<string, boolean>>({})
     // A failed listing, e.g. no list permission: the names can still be typed
     const failed = reactive<Record<string, boolean>>({})
-    const parents = reactive<Record<ConnectionRole, string>>({
-      SOURCE: '',
-      SINK: ''
-    })
 
     const browse = async (key: string, parent = '') => {
       const cacheKey = key + '|' + parent
@@ -101,22 +98,6 @@ export default defineComponent({
       }
     }
 
-    /**
-     * The placeholder tells the user the name can be typed when the listing failed or is empty
-     */
-    const typePlaceholder = (
-      key: string | null,
-      parent: string,
-      placeholder: string
-    ) => {
-      const cacheKey = key + '|' + parent
-      return key &&
-        nodes[cacheKey] &&
-        (failed[cacheKey] || !nodes[cacheKey].length)
-        ? t('project.node.ai_context_type_name')
-        : placeholder
-    }
-
     const listed = (key: string | null, parent = '') =>
       key ? nodes[key + '|' + parent] || [] : []
 
@@ -128,186 +109,52 @@ export default defineComponent({
         ? t('project.node.ai_context_source')
         : t('project.node.ai_context_sink')
 
-    const connectionOptions = (role: ConnectionRole) => {
-      const { state } = props.context
-      return state.types
-        .filter((type) => type.roles.includes(role))
-        .map((type) => ({
-          type: 'group',
-          label: type.label,
-          key: type.type,
-          children: state.connections
-            .filter((item) => item.type === type.type)
-            .map((item) => ({ label: item.name, value: item.connKey }))
-        }))
-        .filter((group) => group.children.length)
-    }
-
-    const onConnection = (role: ConnectionRole, key: string | null) => {
-      props.context.selectConnection(role, key)
-      parents[role] = ''
-      if (key) browse(key)
-    }
-
     const onObjects = (role: ConnectionRole, objects: string[]) => {
       props.context.selection(role).objects = objects
       props.context.scheduleDescribe(role)
     }
 
     /**
-     * Kafka topics or HTTP paths: one level
+     * A sink creating its table: the database is chosen in the picker, the name is typed here
      */
-    // A WebSocket subscription is a long JSON message, the full text is in the value and the tooltip. The topics
-    // and the paths are shown in full.
-    const shortLabel = (text: string) =>
-      text.length > 32 ? text.slice(0, 30) + '...' : text
-
-    const renderFlatObjects = (
-      role: ConnectionRole,
-      multiple: boolean,
-      placeholder = t('project.node.ai_context_object'),
-      short = false
-    ) => {
+    const renderNewTable = (role: ConnectionRole) => {
       const item = props.context.selection(role)
-      const key = item.connectionKey
-      const label = (text: string) => (short ? shortLabel(text) : text)
-      const options = listed(key).map((node) => ({
-        label: label(node.name),
-        value: node.path
-      }))
-      // The objects typed by the user are not listed
-      item.objects
-        .filter((object) => !options.some((option) => option.value === object))
-        .forEach((object) =>
-          options.push({ label: label(object), value: object })
-        )
-      return (
-        <div
-          class={[styles.objects, !short && styles['objects-full']]}
-          title={item.objects.join('\n')}
-        >
-          <NSelect
-            size='small'
-            filterable
-            tag
-            multiple={multiple}
-            maxTagCount={multiple && short ? 1 : undefined}
-            consistentMenuWidth={short}
-            menuProps={short ? undefined : { class: styles['full-menu'] }}
-            disabled={props.readonly}
-            loading={isLoading(key)}
-            placeholder={typePlaceholder(key, '', placeholder)}
-            value={multiple ? item.objects : item.objects[0] || null}
-            options={options}
-            onFocus={() => key && browse(key)}
-            onUpdateValue={(value: string | string[] | null) =>
-              onObjects(
-                role,
-                Array.isArray(value) ? value : value ? [value] : []
-              )
-            }
-          />
-        </div>
-      )
-    }
-
-    /**
-     * Databases or schemas, then tables
-     */
-    const renderTables = (role: ConnectionRole) => {
-      const item = props.context.selection(role)
-      const key = item.connectionKey
-      const database =
-        parents[role] ||
-        (item.createTable ? item.newTable : item.objects[0] || '').split('.')[0]
-      const sink = role === 'SINK'
       // e.g. Databricks: the job can not create the table, the AI gives the CREATE TABLE statement instead
-      const canCreate = props.context.typeOf(key)?.autoCreateTable !== false
-      const tables = listed(key, database).map((node) => ({
-        label: node.name,
-        value: node.path
-      }))
+      if (props.context.typeOf(item.connectionKey)?.autoCreateTable === false) {
+        return null
+      }
+      const database = item.createTable
+        ? item.newTable.split('.')[0]
+        : (item.objects[0] || '').split('.')[0]
       return (
-        <div class={styles.objects}>
-          <NSelect
+        <div class={styles.extra}>
+          <NCheckbox
             size='small'
-            filterable
-            tag
             disabled={props.readonly}
-            loading={isLoading(key)}
-            placeholder={typePlaceholder(
-              key,
-              '',
-              t('project.node.ai_context_database')
-            )}
-            value={database || null}
-            options={listed(key).map((node) => ({
-              label: node.name,
-              value: node.path
-            }))}
-            onFocus={() => key && browse(key)}
-            onUpdateValue={(value: string) => {
-              parents[role] = value
-              if (key) browse(key, value)
-              item.newTable = item.createTable ? value + '.' : item.newTable
+            checked={item.createTable}
+            onUpdateChecked={(checked: boolean) => {
+              item.createTable = checked
+              item.newTable = checked && database ? database + '.' : ''
               onObjects(role, [])
             }}
-          />
-          {sink && item.createTable ? (
+          >
+            {t('project.node.ai_context_create_table')}
+          </NCheckbox>
+          {item.createTable && (
             <NInput
               size='small'
-              disabled={props.readonly}
-              placeholder={t('project.node.ai_context_new_table')}
+              disabled={props.readonly || !database}
+              placeholder={
+                database
+                  ? t('project.node.ai_context_new_table')
+                  : t('project.node.ai_picker_choose_database')
+              }
               value={item.newTable.split('.').slice(1).join('.')}
               onUpdateValue={(value: string) => {
                 item.newTable = database + '.' + value
                 props.context.scheduleDescribe(role)
               }}
             />
-          ) : (
-            <NSelect
-              size='small'
-              filterable
-              tag
-              multiple={!sink}
-              maxTagCount='responsive'
-              disabled={props.readonly || !database}
-              loading={isLoading(key, database)}
-              placeholder={typePlaceholder(
-                key,
-                database,
-                t('project.node.ai_context_table')
-              )}
-              value={sink ? item.objects[0] || null : item.objects}
-              options={tables}
-              onFocus={() => key && database && browse(key, database)}
-              onUpdateValue={(value: string | string[] | null) =>
-                onObjects(
-                  role,
-                  // A typed table name gets the database, e.g. orders -> shop.orders
-                  (Array.isArray(value) ? value : value ? [value] : []).map(
-                    (table) =>
-                      table.startsWith(database + '.')
-                        ? table
-                        : database + '.' + table
-                  )
-                )
-              }
-            />
-          )}
-          {sink && canCreate && (
-            <NCheckbox
-              size='small'
-              disabled={props.readonly}
-              checked={item.createTable}
-              onUpdateChecked={(checked: boolean) => {
-                item.createTable = checked
-                item.newTable = checked && database ? database + '.' : ''
-                onObjects(role, [])
-              }}
-            >
-              {t('project.node.ai_context_create_table')}
-            </NCheckbox>
           )}
         </div>
       )
@@ -321,7 +168,7 @@ export default defineComponent({
       const key = item.connectionKey
       const parent = item.path
       return (
-        <div class={styles.objects}>
+        <div class={styles.extra}>
           <NInput
             size='small'
             disabled={props.readonly}
@@ -716,8 +563,7 @@ export default defineComponent({
     const renderRole = (role: ConnectionRole) => {
       const item = props.context.selection(role)
       const type = props.context.typeOf(item.connectionKey)
-      // The topics and the paths take a line of their own
-      const fullObjects = type?.objectKind === 'topic' || type?.type === 'HTTP'
+      const sink = role === 'SINK'
       // The read by change data capture of a MySQL or PostgreSQL source
       const cdc = role === 'SOURCE' && !!type?.cdc && !!item.connectionKey
       // The key of the rows, once the fields of the source are known
@@ -725,38 +571,19 @@ export default defineComponent({
         role === 'SOURCE' && !item.describing
           ? describedFieldNames(item.descriptions)
           : []
+      const newTable = sink && type?.objectKind === 'table'
       return (
-        <div
-          class={[
-            styles.role,
-            (fullObjects || fieldNames.length > 0 || cdc) && styles['role-wrap']
-          ]}
-        >
+        <div class={[styles.role, styles['role-wrap']]}>
           <span class={styles.label}>{roleLabel(role)}</span>
-          <NSelect
-            class={styles.connection}
-            size='small'
-            clearable
-            filterable
-            disabled={props.readonly}
-            placeholder={t('project.node.ai_context_connection')}
-            value={item.connectionKey}
-            options={connectionOptions(role) as any}
-            onUpdateValue={(value: string | null) => onConnection(role, value)}
+          <ConnectionPicker
+            role={role}
+            context={props.context}
+            readonly={props.readonly}
+            pickDatabase={newTable && item.createTable}
           />
-          {type?.objectKind === 'table' && renderTables(role)}
-          {type?.objectKind === 'topic' &&
-            renderFlatObjects(role, role === 'SOURCE')}
-          {type?.type === 'HTTP' && renderFlatObjects(role, false)}
-          {type?.type === 'WEBSOCKET' &&
-            renderFlatObjects(
-              role,
-              true,
-              t('project.node.ai_context_subscription'),
-              true
-            )}
-          {type?.type === 'S3' && renderS3(role)}
           <span class={styles.status}>{renderStatus(role)}</span>
+          {newTable && renderNewTable(role)}
+          {type?.type === 'S3' && renderS3(role)}
           {fieldNames.length > 0 && (
             <div class={styles.keys}>
               <span class={styles['keys-label']}>
