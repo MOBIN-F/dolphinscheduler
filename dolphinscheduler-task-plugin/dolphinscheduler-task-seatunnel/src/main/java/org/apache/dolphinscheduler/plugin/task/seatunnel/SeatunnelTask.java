@@ -50,17 +50,40 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 public class SeatunnelTask extends AbstractRemoteTask {
 
-    private static final String SEATUNNEL_BIN_DIR = "${SEATUNNEL_HOME}/bin/";
+    protected static final String SEATUNNEL_BIN_DIR = "${SEATUNNEL_HOME}/bin/";
+
+    protected static final String ENV_SEATUNNEL_HOME = "SEATUNNEL_HOME";
+
+    /**
+     * The REST addresses of the cluster separated by commas, instead of the ones of the config of SEATUNNEL_HOME
+     */
+    protected static final String ENV_REST_URLS = "SEATUNNEL_REST_URLS";
+
+    private static final String ENV_LOG_MAX_KB = "SEATUNNEL_TASK_LOG_MAX_KB";
+
+    private static final String ENV_LOG_HEAD_KB = "SEATUNNEL_TASK_LOG_HEAD_KB";
+
+    private static final String ENV_LOG_TAIL_KB = "SEATUNNEL_TASK_LOG_TAIL_KB";
+
+    private static final long LOG_COMPACT_INTERVAL_MILLIS = TimeUnit.MINUTES.toMillis(5);
 
     private SeatunnelParameters seatunnelParameters;
 
     private final ShellCommandExecutor shellCommandExecutor;
+
+    /**
+     * The config of the job, set by {@link #buildOptions()}
+     */
+    protected String configContent;
+
+    private Map<String, String> environment;
 
     public SeatunnelTask(TaskExecutionContext taskExecutionContext) {
         super(taskExecutionContext);
@@ -84,14 +107,17 @@ public class SeatunnelTask extends AbstractRemoteTask {
     // todo split handle to submit and track
     @Override
     public void handle(TaskCallBack taskCallBack) throws TaskException {
+        SeatunnelLogCompactor logCompactor = null;
         try {
             // construct process
             String command = buildCommand();
+            logCompactor = startLogCompactor();
+            beforeSubmit();
             IShellInterceptorBuilder<?, ?> shellActuatorBuilder = ShellInterceptorBuilderFactory.newBuilder()
                     .appendScript(command);
 
             TaskResponse commandExecuteResult = shellCommandExecutor.run(shellActuatorBuilder, taskCallBack);
-            setExitStatusCode(commandExecuteResult.getExitStatusCode());
+            setExitStatusCode(afterClientExit(commandExecuteResult.getExitStatusCode()));
             setAppIds(String.join(TaskConstants.COMMA, getApplicationIds()));
             setProcessId(commandExecuteResult.getProcessId());
             seatunnelParameters.dealOutParam(shellCommandExecutor.getTaskOutputParams());
@@ -104,7 +130,52 @@ public class SeatunnelTask extends AbstractRemoteTask {
             log.error("SeaTunnel task error", e);
             setExitStatusCode(EXIT_CODE_FAILURE);
             throw new TaskException("Execute Seatunnel task failed", e);
+        } finally {
+            if (logCompactor != null) {
+                logCompactor.close();
+            }
         }
+    }
+
+    /**
+     * Keeps the task log of a streaming job small: the job runs for days, its client writes its progress every minute
+     */
+    private SeatunnelLogCompactor startLogCompactor() {
+        if (taskRequest.getLogPath() == null || !SeatunnelLogCompactor.isStreaming(configContent)) {
+            return null;
+        }
+        Map<String, String> env = environment();
+        SeatunnelLogCompactor compactor = SeatunnelLogCompactor.of(taskRequest.getLogPath(), configContent,
+                env.get(ENV_LOG_MAX_KB), env.get(ENV_LOG_HEAD_KB), env.get(ENV_LOG_TAIL_KB));
+        if (compactor != null) {
+            compactor.start(LOG_COMPACT_INTERVAL_MILLIS);
+        }
+        return compactor;
+    }
+
+    /**
+     * @return the SeaTunnel variables of the environment of the task, read once
+     */
+    protected Map<String, String> environment() {
+        if (environment == null) {
+            environment = SeatunnelEnvironment.variables(taskRequest, ENV_SEATUNNEL_HOME, ENV_REST_URLS,
+                    ENV_LOG_MAX_KB, ENV_LOG_HEAD_KB, ENV_LOG_TAIL_KB);
+        }
+        return environment;
+    }
+
+    /**
+     * Called before the client of the job is started
+     */
+    protected void beforeSubmit() throws Exception {
+    }
+
+    /**
+     * @param exitStatusCode the exit code of the client of the job
+     * @return the exit code of the task
+     */
+    protected int afterClientExit(int exitStatusCode) throws Exception {
+        return exitStatusCode;
     }
 
     @Override
@@ -152,6 +223,7 @@ public class SeatunnelTask extends AbstractRemoteTask {
                     new File(resourceContext.getResourceItem(resourceFileName).getResourceAbsolutePathInLocal()),
                     StandardCharsets.UTF_8);
         }
+        configContent = scriptContent;
         String filePath = buildConfigFilePath();
         createConfigFileIfNotExists(scriptContent, filePath);
         args.add(filePath);
@@ -184,7 +256,7 @@ public class SeatunnelTask extends AbstractRemoteTask {
         return parameters;
     }
 
-    private static String quoteForBash(String value) {
+    protected static String quoteForBash(String value) {
         if (value == null) {
             return "''";
         }

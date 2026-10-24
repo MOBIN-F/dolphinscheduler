@@ -291,6 +291,7 @@ const BatchTaskInstance = defineComponent({
           showModalRef={this.showModalRef}
           logRef={this.logRef}
           row={this.row}
+          followTail={(this.row as any)?.taskType === 'SEATUNNEL'}
           logLoadingRef={this.logLoadingRef}
           onConfirmModal={onConfirmModal}
           onRefreshLogs={refreshLogs}

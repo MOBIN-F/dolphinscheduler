@@ -54,7 +54,8 @@ export const useForm = () => {
       scheduleTime: '',
       dataDateType: 1,
       failureStrategy: 'CONTINUE',
-      warningType: 'NONE',
+      // The users are notified of the failures unless they choose otherwise
+      warningType: 'FAILURE',
       warningGroupId: null,
       execType: 'START_PROCESS',
       startNodeList: '',

@@ -240,9 +240,9 @@ export default defineComponent({
       if (projectPreferences.value?.taskPriority) {
         form.workflowInstancePriority = projectPreferences.value.taskPriority
       }
-      if (projectPreferences.value?.warningType) {
-        form.warningType = projectPreferences.value.warningType
-      }
+      // Each start notifies the failures by default, so that the alert is not forgotten; the preference of the
+      // project wins
+      form.warningType = projectPreferences.value?.warningType || 'FAILURE'
       if (projectPreferences.value?.workerGroup) {
         if (
           containValueInOptions(
@@ -285,6 +285,10 @@ export default defineComponent({
         ) {
           form.warningGroupId = projectPreferences.value.alertGroups
         }
+      }
+      // The only alert group is chosen, otherwise the user chooses one
+      if (!form.warningGroupId && variables.alertGroups?.length === 1) {
+        form.warningGroupId = (variables.alertGroups[0] as any).value
       }
       selectDefaultEnvironment(form)
     }

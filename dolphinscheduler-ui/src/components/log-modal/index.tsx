@@ -23,16 +23,21 @@ import {
   reactive,
   toRefs,
   onMounted,
-  onUnmounted
+  onUnmounted,
+  watch,
+  nextTick
 } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NIcon, NLog } from 'naive-ui'
+import type { LogInst } from 'naive-ui'
 import Modal from '../modal'
 import {
   DownloadOutlined,
   FullscreenExitOutlined,
   FullscreenOutlined,
-  SyncOutlined
+  SyncOutlined,
+  VerticalAlignBottomOutlined,
+  VerticalAlignTopOutlined
 } from '@vicons/antd'
 import screenfull from 'screenfull'
 
@@ -56,6 +61,11 @@ const props = {
   showDownloadLog: {
     type: Boolean as PropType<boolean>,
     default: false
+  },
+  // Opens at the latest lines, e.g. a streaming job writes its progress at the end for days
+  followTail: {
+    type: Boolean as PropType<boolean>,
+    default: false
   }
 }
 
@@ -69,6 +79,42 @@ export default defineComponent({
     const variables = reactive({
       isFullscreen: false
     })
+
+    const logInstRef = ref<LogInst | null>(null)
+    // Whether the log scrolls to its end while it loads, until the user scrolls to the top
+    let following = false
+
+    const scrollTo = (position: 'top' | 'bottom') => {
+      nextTick(() => logInstRef.value?.scrollTo({ position, slient: true }))
+    }
+
+    const scrollToTop = () => {
+      following = false
+      scrollTo('top')
+    }
+
+    const scrollToBottom = () => {
+      scrollTo('bottom')
+    }
+
+    watch(
+      () => props.showModalRef,
+      (show) => {
+        following = show && props.followTail
+      }
+    )
+
+    watch(
+      () => props.logRef,
+      (log) => {
+        if (log === '') {
+          // refreshed: loaded again from the beginning
+          following = props.showModalRef && props.followTail
+        } else if (following) {
+          scrollTo('bottom')
+        }
+      }
+    )
 
     const change = () => {
       variables.isFullscreen = screenfull.isFullscreen
@@ -105,6 +151,9 @@ export default defineComponent({
 
     return {
       t,
+      logInstRef,
+      scrollToTop,
+      scrollToBottom,
       renderIcon,
       confirmModal,
       refreshLogs,
@@ -121,7 +170,9 @@ export default defineComponent({
       downloadLogs,
       isFullscreen,
       handleFullScreen,
-      showDownloadLog
+      showDownloadLog,
+      scrollToTop,
+      scrollToBottom
     } = this
     return (
       <Modal
@@ -145,6 +196,18 @@ export default defineComponent({
             icon: renderIcon(SyncOutlined)
           },
           {
+            text: t('project.task.log_to_top'),
+            show: true,
+            action: scrollToTop,
+            icon: renderIcon(VerticalAlignTopOutlined)
+          },
+          {
+            text: t('project.task.log_to_bottom'),
+            show: true,
+            action: scrollToBottom,
+            icon: renderIcon(VerticalAlignBottomOutlined)
+          },
+          {
             text: isFullscreen
               ? t('project.task.cancel_full_screen')
               : t('project.task.enter_full_screen'),
@@ -157,6 +220,7 @@ export default defineComponent({
         ])}
       >
         <NLog
+          ref='logInstRef'
           rows={30}
           log={this.logRef}
           loading={this.logLoadingRef}

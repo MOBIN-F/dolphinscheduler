@@ -30,7 +30,7 @@
 |---|---|---|
 | api-server | 42 个 jar（新增 25 个第三方 jar、升级 14 个 AWS SDK jar，以及 ai / api / dao 三个 jar）、ui、`application.yaml` 增加 `ai:` 配置、`common.properties` 增加密钥 | 是 |
 | master-server | `dolphinscheduler-master / dao / task-executor-3.4.2.jar`（运行时注入连接密码）、`common.properties` 增加密钥 | 是 |
-| worker-server | `dolphinscheduler-worker / task-executor-3.4.2.jar`（服务日志中隐藏注入的密码） | 是 |
+| worker-server | `dolphinscheduler-worker / task-executor-3.4.2.jar`（服务日志中隐藏注入的密码）；替换 `plugins/task-plugins/dolphinscheduler-task-seatunnel-3.4.2-shade.jar`（Zeta master 切换后接管作业并继续输出进度、防止重复提交、流作业日志只保留开头和最近的部分） | 是 |
 | alert-server | 无 | 否 |
 | 数据库 | 新增 5 张表（AI 助手 3 张、同步链路 2 张），由 DBA 手动执行 SQL | — |
 
@@ -41,14 +41,16 @@
 | 文件 | 说明 |
 |---|---|
 | `install.sh` | 安装脚本：检查 → 备份 → 安装 → 校验，任一步失败自动还原。**不连接、不修改数据库** |
-| `rollback.sh` | 回滚脚本：从备份还原 libs、ui、application.yaml |
+| `rollback.sh` | 回滚脚本：从备份还原 libs、ui、application.yaml，以及 `plugins/task-plugins` 中的 SeaTunnel 任务插件 |
 | `api-server-libs/`、`master-server-libs/`、`worker-server-libs/` | 各服务的 jar |
+| `task-plugins/` | SeaTunnel 任务插件，随 worker 安装到 `$DS_HOME/plugins/task-plugins/`（同一台机器上的各服务共用这个目录，插件参数没有变化，api、master 不需要因此重启）。上一版部署包误放在 `worker-server/libs/` 的 `dolphinscheduler-task-seatunnel-3.4.2.jar` 会被删除（保留在备份中） |
 | `remove-from-api-server-libs.txt` | api-server 中要删除的 14 个旧版 AWS SDK jar |
-| `ui/dolphinscheduler-ui-3.4.2-ai.tar.gz` | 新前端（入口文件 `assets/index.4ed013dd.js`） |
+| `ui/dolphinscheduler-ui-3.4.2-ai.tar.gz` | 新前端 |
 | `application-ai.yaml` | `ai:` 配置片段 |
 | `ai_tables_mysql.sql` / `ai_tables_postgresql.sql` | 新建 3 张表（`CREATE TABLE IF NOT EXISTS`，不改已有表） |
 | `seatunnel_sync_tables_mysql.sql` / `seatunnel_sync_tables_postgresql.sql` | 新建同步链路的 2 张表（`CREATE TABLE IF NOT EXISTS`，可重复执行） |
 | `ai_conversation_add_context_*.sql` | **只用于**之前已经建过旧版 `t_ds_ai_conversation` 的环境（例如测试环境），补 `context` 列 |
+| `cleanup_task_instances_mysql.sql` | **可选，手动执行**：清理 60 天前的历史任务实例，见第九节。安装脚本不会执行它 |
 | `seatunnel-metadata-exporter/` | connector 元数据导出工具 |
 | `SHA256SUMS` | 文件校验和，安装脚本会自动校验 |
 
@@ -196,11 +198,12 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | 10 | 源中心 → 同步链路总览 → 刷新全部 | 列出每个 SeaTunnel 任务读取的表 / Topic 和写入的表；正则（Kafka `pattern`、Jdbc `use_regex`、CDC 的 pattern）展开成具体的表或 Topic，每个一行 |
 | 10b | 安全中心 → SeaTunnel配置 → 新建 WebSocket 连接（例如地址 `wss://data-stream.binance.vision/ws`，订阅消息 `{"method":"SUBSCRIBE","params":["btcusdt@trade"],"id":1}`），点“测试连接”；再在 AI 助手中选择该连接和订阅 | 提示“连接成功”；选择栏显示推断出的字段和遮掩后的样例；AI 生成的 WebSocket source 带 `open_messages` 和 `schema` |
 | 11 | 按数据源类型、实例过滤后点“导出 CSV” | CSV 内容和页面一致，可用于迁移时核对受影响的表 |
+| 11b | 运行一个 SeaTunnel 流作业（Zeta，cluster 模式），在它运行时再手动运行一次同一任务 | 第二次直接失败，日志提示“集群中已有同名作业 <id> 处于 RUNNING 状态，为避免重复运行，本次不提交”；任务日志开头有一行“SeaTunnel 集群的 REST 地址：…”，列出各节点的 8080 |
 | 12 | 工作流定义 → 定时，在“AI 设置定时”中输入“每个工作日早上 9 点，北京时间，从下周一开始到年底”，点“生成” | 显示表达式 `0 0 9 ? * MON-FRI *`、起止时间、时区和未来 5 次执行时间；点“应用”后填入表单 |
 
 ## 七、回滚
 
-**方式一：完全回滚**，恢复到第一次执行 `install.sh` 之前的 libs、ui、application.yaml：
+**方式一：完全回滚**，恢复到第一次执行 `install.sh` 之前的 libs、ui、application.yaml 和 SeaTunnel 任务插件：
 
 ```bash
 # 停止 api-server / master-server / worker-server 后执行
@@ -232,6 +235,10 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | 用了 `ai.seatunnel.metadata-path` 后 AI 说没有 MySQL-CDC | 该文件是自己导出的连接器目录，不含 CDC。用 `tools/seatunnel-metadata-exporter/export.sh <SEATUNNEL_HOME> <文件>` 在有 CDC jar 的 SeaTunnel 上重新导出 |
 | CDC 作业的时间字段差了几个小时 | MySQL-CDC 按 `server-time-zone` 读取时间，平台默认写 `Asia/Shanghai`。数据库不是上海时间时，在 `application.yaml` 中设置 `ai.seatunnel.cdc-server-time-zone` |
 | CDC 选“只全量”生成的是 Jdbc 作业 | SeaTunnel 2.3.13 的 CDC 读完快照后，要等到新的 binlog 事件才会结束，表没有变更时作业不会停止，所以“只全量”用 Jdbc 批量读取，读完自动结束 |
+| SeaTunnel Zeta 主 master 切换后，集群里作业仍在运行，DS 任务却显示失败 | DS 原来只看 `seatunnel.sh` 客户端的退出码，客户端在 master 切换时可能收到失败结果、或连接超时后退出。现在客户端异常退出后，worker 通过集群的 REST 接口（各节点 `seatunnel.yaml` 的 `http.enable-http`，默认端口 8080）查询作业：作业仍在运行就由 DS 接管，任务日志先写一段“已由 DolphinScheduler 接管”（含客户端退出的原因），之后按 `print-job-metrics-info-interval`（默认 60s）继续输出与客户端格式相同的 `Job Progress Information（由 DolphinScheduler 跟踪）`，作业结束时输出 `Job Statistic Information`，失败时写出集群返回的错误。DS 任务在这期间保持运行中；在 DS 中停止任务会调用 `/stop-job` 停止集群作业。只对 Zeta 引擎的 cluster 模式生效 |
+| 任务日志提示“通过 REST 查询 … 失败，改用 seatunnel.sh” | worker 访问不到集群的 REST 接口时，改用 `seatunnel.sh -j / -l / -can`（以登录 shell 执行），只能输出状态、不能输出读写条数，日志中会写出失败原因。REST 地址默认取 worker 上 `$SEATUNNEL_HOME/config/hazelcast-client.yaml` 中各节点的主机，加上 `seatunnel.yaml` 的 `http.port`；开启了 `enable-basic-auth` 时自动使用其中的用户名和密码。地址不对时，在 DS 环境配置中指定：`export SEATUNNEL_REST_URLS=http://node01:8080,http://node02:8080,http://node03:8080`。worker 需要能访问这些端口。同一台机器上同时运行 master 和 worker 时，只有先启动的那个占到 8080，另一个可以改用其他端口并写进 `SEATUNNEL_REST_URLS` |
+| 运行 SeaTunnel 任务时提示“集群中已有同名作业 … 为避免重复运行，本次不提交” | 提交前 worker 通过 REST（不可用时用 `seatunnel.sh -l`）检查集群中有没有同名、未结束的作业，避免同一作业运行两份。作业名优先取“其他参数”中的 `-n`，其次是配置 `env` 中的 `job.name`，都没有时 DS 自动加上 `-n '<任务名>'`。确认原作业应该停止时，在 DS 中停止原任务实例，或在集群执行提示中的 `seatunnel.sh -can <job id>`，再重新运行。不同任务请使用不同的作业名。集群查询失败时只记录警告，照常提交。不建议把集群的 `job-schedule-strategy` 改成 `WAIT`，否则 slot 不足时重复的作业会一直排队 |
+| 流作业的任务日志中有一行“[DolphinScheduler] 已省略 N 行日志（… ~ …）” | 流作业（`job.mode = "STREAMING"`）一直运行，客户端每分钟输出一次进度，日志会越来越大；DS 页面查看日志时逐行渲染，文件太大会打不开。worker 每 5 分钟检查一次，超过 3MB（约 3.5 万行）时只保留开头 256KB（启动命令、配置、job id）和最近 1.5MB（约最近 20 小时），中间换成这一行说明，日志输出频率和内容不变。压缩时会短暂暂停该任务的日志写入，不会丢行。可在 DS 环境配置中调整（单位 KB）：`SEATUNNEL_TASK_LOG_MAX_KB`（默认 3072，0 表示不压缩）、`SEATUNNEL_TASK_LOG_HEAD_KB`（默认 256）、`SEATUNNEL_TASK_LOG_TAIL_KB`（默认 1536），不建议上限超过 5MB |
 | 勾选“同步表结构变更”后，生成的配置去掉了 Sql 等转换 | SeaTunnel 2.3.13 只有 MySQL-CDC 支持同步 DDL（新增、修改、删除、重命名字段），并且来源必须直接写入 Jdbc 的 MySQL / PostgreSQL 目标；中间有转换时，作业会在第一个 DDL 时失败，之后的数据丢失。需要改名或类型转换时，不能同时开启这个选项 |
 | PostgreSQL 磁盘被 WAL 占满 | 每个 Postgres-CDC 任务有自己的复制槽 `ds_seatunnel_<任务code>`，作业停止后复制槽仍保留，PostgreSQL 会为它保留 WAL。任务下线不再使用时，执行 `SELECT pg_drop_replication_slot('ds_seatunnel_<任务code>')` 删除；用 `SELECT slot_name, active FROM pg_replication_slots` 查看 |
 | 选择 CDC 后提示“账号缺少权限”“binlog_format 不是 ROW”等 | 数据库不满足 CDC 条件，把鼠标移到红色标签上可以看到需要执行的语句，由 DBA 处理后重新选择一次连接即可重新检查 |
@@ -250,3 +257,26 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | WebSocket 测试连接报 `rejected with HTTP 451` | 服务端拒绝 api-server 所在地区，例如币安拒绝美国 IP，改用 `data-stream.binance.vision` 或 `stream.binance.us` |
 | WebSocket 取样提示 `no message received` | 订阅消息不正确，或该订阅在取样的等待时间（`ai.connection.timeout`，默认 10 秒）内没有推送数据 |
 | 启动报 AWS SDK 相关的 `NoSuchMethodError` | libs 中残留了旧版 AWS SDK jar，执行回滚后重新安装 |
+
+## 九、历史任务实例清理（可选，手动执行）
+
+DolphinScheduler 不会自动清理实例数据。`t_ds_task_instance` 每个任务每次运行写一行，定时任务多时增长最快；首页的任务统计和任务实例页面按 `project_code + start_time` 查询，而原表没有这个索引，数据越多越慢。
+
+`cleanup_task_instances_mysql.sql` 只删除 **60 天前、已结束的工作流里已结束的任务实例**（`t_ds_task_instance`、`t_ds_task_instance_context`，以及 `t_ds_task_group_queue` 中对应的排队记录）：
+
+| 不删除 | 说明 |
+|---|---|
+| 工作流定义、工作流实例、子工作流关系 | 60 天前的工作流实例仍在列表中，状态、耗时都在 |
+| 运行中、暂停、等待中的工作流和它们的任务 | 暂停的工作流可以恢复，需要任务实例 |
+| 告警、审计日志、命令表、日志文件 | 日志有自己的保留策略 |
+
+**删除后的影响**：打开 60 天前的工作流实例详情，DAG 上看不到各任务的运行状态，也不能再"从失败节点恢复"。
+
+**执行步骤**：
+1. 备份 `t_ds_task_instance`、`t_ds_task_instance_context`，例如 `mysqldump --single-transaction <库名> t_ds_task_instance t_ds_task_instance_context > task_instance_backup.sql`；
+2. 业务低峰期，在 MySQL 客户端中按文件顺序执行：第 0 步预估要删除的行数；第 1 步设置截止时间、建暂存表；第 2 步的 5 条语句为一轮，重复执行，直到第一条 INSERT 影响 0 行；第 3 步收尾；
+3. 每轮删 10000 条任务实例，可以随时中断，之后从第 1 步重新开始；
+4. 首次执行时历史数据多，可能需要较长时间；之后建议每月执行一次。
+
+**可选索引**：文件最后的 `ALTER TABLE t_ds_task_instance ADD INDEX idx_project_start (project_code, start_time)` 对应首页统计的查询，MySQL 5.7 / 8.0 在线添加不锁表，只需执行一次。
+

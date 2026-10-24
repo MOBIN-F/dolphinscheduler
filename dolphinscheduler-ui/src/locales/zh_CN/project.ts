@@ -258,6 +258,8 @@ export default {
     warning_too_large_parallelism_number: '并行度设置太大了, 最好不要超过10.'
   },
   task: {
+    log_to_top: '回到顶部',
+    log_to_bottom: '滚到最新',
     on_line: '上线',
     test: '测试',
     operating_environment: '运行环境',

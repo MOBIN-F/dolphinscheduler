@@ -16,7 +16,8 @@
 # limitations under the License.
 #
 
-# Installs the SeaTunnel AI assistant into DolphinScheduler 3.4.2: api-server, master-server and worker-server.
+# Installs the SeaTunnel AI assistant into DolphinScheduler 3.4.2: api-server, master-server and worker-server,
+# and with the worker the SeaTunnel task plugin in plugins/task-plugins.
 #
 # Usage: install.sh <DOLPHINSCHEDULER_HOME> [--components api,master,worker] [--seatunnel-home <dir>]
 #                   [--remove-conflicts] [--no-config] [--dry-run]
@@ -41,7 +42,7 @@ DRY_RUN=false
 KEY_PROPERTY="seatunnel.connection.encryption.key"
 
 usage() {
-  sed -n '19,32p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '19,33p' "$0" | sed 's/^# \{0,1\}//'
   exit 1
 }
 
@@ -68,6 +69,12 @@ warn() { echo "  [WARN]  $*"; WARNINGS=$((WARNINGS + 1)); }
 fail() { echo "  [ERROR] $*"; ERRORS=$((ERRORS + 1)); }
 
 server_dir() { echo "$DS_HOME/$1-server"; }
+# The task plugins of the package, installed with the worker: the jars of the plugin in plugins/task-plugins
+PLUGINS_DIR="$DS_HOME/plugins/task-plugins"
+PLUGIN_JARS="dolphinscheduler-task-seatunnel-*.jar"
+# The SeaTunnel task plugin that an older package put into worker-server/libs, the plugin is in plugins/task-plugins
+OLD_WORKER_PLUGIN="dolphinscheduler-task-seatunnel-3.4.2.jar"
+has_plugins() { ls "$PACKAGE_DIR/task-plugins"/*.jar >/dev/null 2>&1; }
 main_class() {
   case "$1" in
     api) echo "org.apache.dolphinscheduler.api.ApiApplicationServer" ;;
@@ -136,6 +143,23 @@ for component in "${COMPONENT_LIST[@]}"; do
       NOT_WRITABLE="$NOT_WRITABLE $existing"
     fi
   done
+  if [ "$component" = worker ] && has_plugins; then
+    if [ ! -d "$PLUGINS_DIR" ]; then
+      fail "$PLUGINS_DIR not found"
+    else
+      [ -w "$PLUGINS_DIR" ] || NOT_WRITABLE="$NOT_WRITABLE $PLUGINS_DIR"
+      for jar in "$PACKAGE_DIR/task-plugins"/*.jar; do
+        if [ -f "$PLUGINS_DIR/$(basename "$jar")" ]; then
+          ok "task plugin $(basename "$jar") will be replaced"
+        else
+          warn "$PLUGINS_DIR/$(basename "$jar") not found, it will be added"
+        fi
+      done
+    fi
+    if [ -f "$libs/$OLD_WORKER_PLUGIN" ]; then
+      ok "$libs/$OLD_WORKER_PLUGIN (put there by an older package) will be removed, the plugin is in $PLUGINS_DIR"
+    fi
+  fi
   if [ "$component" = api ]; then
     for path in "$dir" "$dir/conf/application.yaml"; do
       [ ! -e "$path" ] || [ -w "$path" ] || NOT_WRITABLE="$NOT_WRITABLE $path"
@@ -278,9 +302,26 @@ for component in "${COMPONENT_LIST[@]}"; do
     cp -a "$dir/conf/application.yaml" "$BACKUP/api-server/application.yaml"
   fi
 done
+# The jars of the task plugins, not the whole directory: it has the plugins of every task type
+save_plugins() {
+  mkdir -p "$1"
+  for jar in "$PLUGINS_DIR"/$PLUGIN_JARS; do
+    [ -f "$jar" ] && cp -a "$jar" "$1/"
+  done
+  return 0
+}
+if has worker && has_plugins; then
+  save_plugins "$BACKUP/plugins/task-plugins"
+fi
 echo "$BACKUP" > "$DS_HOME/ai-backup-latest"
 # The state before the first installation, the default of rollback.sh
 [ -f "$DS_HOME/ai-backup-original" ] || echo "$BACKUP" > "$DS_HOME/ai-backup-original"
+ORIGINAL=$(cat "$DS_HOME/ai-backup-original")
+# An older package did not change plugins/task-plugins: the plugin there now is the original one
+if has worker && has_plugins && [ "$ORIGINAL" != "$BACKUP" ] && [ -d "$ORIGINAL" ] \
+  && [ ! -d "$ORIGINAL/plugins/task-plugins" ]; then
+  mkdir -p "$ORIGINAL/plugins" && cp -a "$BACKUP/plugins/task-plugins" "$ORIGINAL/plugins/"
+fi
 echo "  done"
 
 UI_TMP="$DS_HOME/api-server/.ui-installing"
@@ -294,6 +335,20 @@ restore_dir() {
   done
   cp -a "$saved/." "$target/" 2>/dev/null || true
   diff -rq "$saved" "$target" >/dev/null 2>&1
+}
+# Replaces the jars of the task plugins with the saved ones, then compares them
+restore_plugins() {
+  local saved="$1" jar
+  rm -f "$PLUGINS_DIR"/$PLUGIN_JARS 2>/dev/null || true
+  cp -a "$saved/." "$PLUGINS_DIR/" 2>/dev/null || true
+  for jar in "$saved"/*.jar; do
+    [ -e "$jar" ] || continue
+    cmp -s "$jar" "$PLUGINS_DIR/$(basename "$jar")" || return 1
+  done
+  for jar in "$PLUGINS_DIR"/$PLUGIN_JARS; do
+    [ -e "$jar" ] || continue
+    [ -e "$saved/$(basename "$jar")" ] || return 1
+  done
 }
 restore() {
   set +e
@@ -313,6 +368,9 @@ restore() {
         || failed="$failed $dir/conf/application.yaml"
     fi
   done
+  if [ -d "$BACKUP/plugins/task-plugins" ]; then
+    restore_plugins "$BACKUP/plugins/task-plugins" || failed="$failed $PLUGINS_DIR"
+  fi
   if [ -n "$failed" ]; then
     echo "RESTORE INCOMPLETE, these are not the same as the backup:$failed" >&2
     echo "Fix the permissions, then run: $PACKAGE_DIR/rollback.sh $DS_HOME $BACKUP" >&2
@@ -344,6 +402,18 @@ for component in "${COMPONENT_LIST[@]}"; do
   fi
   cp "$PACKAGE_DIR/$component-server-libs"/*.jar "$dir/libs/"
   echo "  $component-server: copied $(ls "$PACKAGE_DIR/$component-server-libs"/*.jar | wc -l | tr -d ' ') jars"
+  if [ "$component" = worker ] && has_plugins; then
+    if [ -f "$dir/libs/$OLD_WORKER_PLUGIN" ]; then
+      rm -f "$dir/libs/$OLD_WORKER_PLUGIN"
+      echo "  worker-server: removed libs/$OLD_WORKER_PLUGIN of an older package"
+    fi
+    cp "$PACKAGE_DIR/task-plugins"/*.jar "$PLUGINS_DIR/"
+    for jar in "$PACKAGE_DIR/task-plugins"/*.jar; do
+      cmp -s "$jar" "$PLUGINS_DIR/$(basename "$jar")"
+    done
+    [ ! -e "$dir/libs/$OLD_WORKER_PLUGIN" ]
+    echo "  plugins/task-plugins: installed $(cd "$PACKAGE_DIR/task-plugins" && ls *.jar | tr '\n' ' ')"
+  fi
   if [ "$component" = api ]; then
     rm -rf "$UI_TMP" && mkdir -p "$UI_TMP"
     # GNU tar warns about the extended headers of macOS tar for every file, they are not needed

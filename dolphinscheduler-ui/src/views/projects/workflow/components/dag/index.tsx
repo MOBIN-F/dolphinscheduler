@@ -440,6 +440,7 @@ export default defineComponent({
             logRef={nodeVariables.logRef}
             row={nodeVariables.row}
             showDownloadLog={true}
+            followTail={nodeVariables.logTaskType === 'SEATUNNEL'}
             logLoadingRef={nodeVariables.logLoadingRef}
             onConfirmModal={onConfirmModal}
             onRefreshLogs={refreshLogs}

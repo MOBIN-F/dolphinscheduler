@@ -16,7 +16,8 @@
 # limitations under the License.
 #
 
-# Restores the servers from a backup of install.sh: the libs, and the ui and conf/application.yaml of the api server.
+# Restores the servers from a backup of install.sh: the libs, the ui and conf/application.yaml of the api server, and
+# the SeaTunnel task plugin in plugins/task-plugins.
 #
 # Usage: rollback.sh <DOLPHINSCHEDULER_HOME> [backup-dir]
 #   backup-dir  ai-backup-<time>, by default the backup before install.sh first ran
@@ -25,7 +26,7 @@
 set -euo pipefail
 
 if [ $# -lt 1 ] || [ $# -gt 2 ] || [ ! -d "$1" ]; then
-  sed -n '19,24p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '19,25p' "$0" | sed 's/^# \{0,1\}//'
   exit 1
 fi
 DS_HOME=$(cd "$1"; pwd)
@@ -90,6 +91,26 @@ for saved in "$BACKUP"/*-server; do
     fi
   fi
 done
+PLUGINS_DIR="$DS_HOME/plugins/task-plugins"
+PLUGIN_JARS="dolphinscheduler-task-seatunnel-*.jar"
+if [ -d "$BACKUP/plugins/task-plugins" ]; then
+  rm -f "$PLUGINS_DIR"/$PLUGIN_JARS 2>/dev/null || true
+  cp -a "$BACKUP/plugins/task-plugins/." "$PLUGINS_DIR/" 2>/dev/null || true
+  PLUGINS_OK=true
+  for jar in "$BACKUP/plugins/task-plugins"/*.jar; do
+    [ -e "$jar" ] || continue
+    cmp -s "$jar" "$PLUGINS_DIR/$(basename "$jar")" || PLUGINS_OK=false
+  done
+  for jar in "$PLUGINS_DIR"/$PLUGIN_JARS; do
+    [ -e "$jar" ] || continue
+    [ -e "$BACKUP/plugins/task-plugins/$(basename "$jar")" ] || PLUGINS_OK=false
+  done
+  if $PLUGINS_OK; then
+    echo "  restored plugins/task-plugins/$PLUGIN_JARS"
+  else
+    FAILED="$FAILED $PLUGINS_DIR"
+  fi
+fi
 if [ -n "$FAILED" ]; then
   echo "ROLLBACK INCOMPLETE, these are not the same as the backup:$FAILED" >&2
   echo "Fix the permissions (run as the deployment user of DolphinScheduler) and run rollback.sh again" >&2

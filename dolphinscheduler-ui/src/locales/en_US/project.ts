@@ -264,6 +264,8 @@ export default {
       'The parallelism number is too large. It is better not to be over 10.'
   },
   task: {
+    log_to_top: 'Back to top',
+    log_to_bottom: 'Latest',
     on_line: 'Online',
     test: 'Test',
     operating_environment: 'Operating Environment',
