@@ -22,6 +22,7 @@
 - AI 生成 / 修改 SeaTunnel 配置：三栏布局、校验与自动修复、对比确认、回撤 / 重做
 - 聊天记录按任务保存、清空；只读查看节点时也显示三栏和历史对话
 - Http 接口字段推断、查看接口响应原文
+- **监控中心 → 服务管理 → SeaTunnel**：查看 SeaTunnel 集群的 active master、各节点（Master / Worker / 离线）及其 CPU、堆内存、线程数，集群概况（slot、各状态作业数）和运行中的作业（读 / 写 / 提交条数，被恢复或重启过的作业会有提示），每 30s 自动刷新
 - **SeaTunnel 配置（连接管理）**：在安全中心维护 Kafka / MySQL / PostgreSQL / ClickHouse / HTTP / S3 连接，并按用户授权。在 AI 助手顶部选择来源和目标后，AI 会自动读取字段并做对齐。脚本中的密码以 `${stconn.<标识>.<字段>}` 引用，任务运行时由 master 注入。
 
 ## 一、改动范围
@@ -199,6 +200,7 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | 10b | 安全中心 → SeaTunnel配置 → 新建 WebSocket 连接（例如地址 `wss://data-stream.binance.vision/ws`，订阅消息 `{"method":"SUBSCRIBE","params":["btcusdt@trade"],"id":1}`），点“测试连接”；再在 AI 助手中选择该连接和订阅 | 提示“连接成功”；选择栏显示推断出的字段和遮掩后的样例；AI 生成的 WebSocket source 带 `open_messages` 和 `schema` |
 | 11 | 按数据源类型、实例过滤后点“导出 CSV” | CSV 内容和页面一致，可用于迁移时核对受影响的表 |
 | 11b | 运行一个 SeaTunnel 流作业（Zeta，cluster 模式），在它运行时再手动运行一次同一任务 | 第二次直接失败，日志提示“集群中已有同名作业 <id> 处于 RUNNING 状态，为避免重复运行，本次不提交”；任务日志开头有一行“SeaTunnel 集群的 REST 地址：…”，列出各节点的 8080 |
+| 11c | 监控中心 → 服务管理 → SeaTunnel | 显示 Active Master、各节点卡片（Master / Worker）、集群概况和运行中的作业；“REST 地址”一行全部为绿色 |
 | 12 | 工作流定义 → 定时，在“AI 设置定时”中输入“每个工作日早上 9 点，北京时间，从下周一开始到年底”，点“生成” | 显示表达式 `0 0 9 ? * MON-FRI *`、起止时间、时区和未来 5 次执行时间；点“应用”后填入表单 |
 
 ## 七、回滚
@@ -238,6 +240,7 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | SeaTunnel Zeta 主 master 切换后，集群里作业仍在运行，DS 任务却显示失败 | DS 原来只看 `seatunnel.sh` 客户端的退出码，客户端在 master 切换时可能收到失败结果、或连接超时后退出。现在客户端异常退出后，worker 通过集群的 REST 接口（各节点 `seatunnel.yaml` 的 `http.enable-http`，默认端口 8080）查询作业：作业仍在运行就由 DS 接管，任务日志先写一段“已由 DolphinScheduler 接管”（含客户端退出的原因），之后按 `print-job-metrics-info-interval`（默认 60s）继续输出与客户端格式相同的 `Job Progress Information（由 DolphinScheduler 跟踪）`，作业结束时输出 `Job Statistic Information`，失败时写出集群返回的错误。DS 任务在这期间保持运行中；在 DS 中停止任务会调用 `/stop-job` 停止集群作业。只对 Zeta 引擎的 cluster 模式生效 |
 | 任务日志提示“通过 REST 查询 … 失败，改用 seatunnel.sh” | worker 访问不到集群的 REST 接口时，改用 `seatunnel.sh -j / -l / -can`（以登录 shell 执行），只能输出状态、不能输出读写条数，日志中会写出失败原因。REST 地址默认取 worker 上 `$SEATUNNEL_HOME/config/hazelcast-client.yaml` 中各节点的主机，加上 `seatunnel.yaml` 的 `http.port`；开启了 `enable-basic-auth` 时自动使用其中的用户名和密码。地址不对时，在 DS 环境配置中指定：`export SEATUNNEL_REST_URLS=http://node01:8080,http://node02:8080,http://node03:8080`。worker 需要能访问这些端口。同一台机器上同时运行 master 和 worker 时，只有先启动的那个占到 8080，另一个可以改用其他端口并写进 `SEATUNNEL_REST_URLS` |
 | 运行 SeaTunnel 任务时提示“集群中已有同名作业 … 为避免重复运行，本次不提交” | 提交前 worker 通过 REST（不可用时用 `seatunnel.sh -l`）检查集群中有没有同名、未结束的作业，避免同一作业运行两份。作业名优先取“其他参数”中的 `-n`，其次是配置 `env` 中的 `job.name`，都没有时 DS 自动加上 `-n '<任务名>'`。确认原作业应该停止时，在 DS 中停止原任务实例，或在集群执行提示中的 `seatunnel.sh -can <job id>`，再重新运行。不同任务请使用不同的作业名。集群查询失败时只记录警告，照常提交。不建议把集群的 `job-schedule-strategy` 改成 `WAIT`，否则 slot 不足时重复的作业会一直排队 |
+| 监控中心的 SeaTunnel 页面显示“未配置 SeaTunnel 集群”或“无法访问 SeaTunnel 集群” | 页面由 api-server 调用 SeaTunnel 各节点的 REST 接口（`seatunnel.yaml` 的 `http.enable-http`，默认 8080）获取数据，任一节点答复即可，结果缓存 10s。地址默认取 `ai.seatunnel.home` 下 `config/hazelcast-client.yaml` 中各节点的主机加 `seatunnel.yaml` 的 `http.port`；也可以在 `application.yaml` 中直接指定 `ai.seatunnel.rest-urls: http://node01:8080,http://node02:8080,http://node03:8080`，修改后重启 api-server。api-server 需要能访问这些端口；无法访问时页面会列出每个地址的失败原因。节点角色（Master / Worker）按 `hazelcast-master.yaml`、`hazelcast-worker.yaml` 中的端口推断，active master 以集群返回的为准；在 `hazelcast-client.yaml` 中配置了、但不在集群中的节点显示为“离线” |
 | 流作业的任务日志中有一行“[DolphinScheduler] 已省略 N 行日志（… ~ …）” | 流作业（`job.mode = "STREAMING"`）一直运行，客户端每分钟输出一次进度，日志会越来越大；DS 页面查看日志时逐行渲染，文件太大会打不开。worker 每 5 分钟检查一次，超过 3MB（约 3.5 万行）时只保留开头 256KB（启动命令、配置、job id）和最近 1.5MB（约最近 20 小时），中间换成这一行说明，日志输出频率和内容不变。压缩时会短暂暂停该任务的日志写入，不会丢行。可在 DS 环境配置中调整（单位 KB）：`SEATUNNEL_TASK_LOG_MAX_KB`（默认 3072，0 表示不压缩）、`SEATUNNEL_TASK_LOG_HEAD_KB`（默认 256）、`SEATUNNEL_TASK_LOG_TAIL_KB`（默认 1536），不建议上限超过 5MB |
 | 勾选“同步表结构变更”后，生成的配置去掉了 Sql 等转换 | SeaTunnel 2.3.13 只有 MySQL-CDC 支持同步 DDL（新增、修改、删除、重命名字段），并且来源必须直接写入 Jdbc 的 MySQL / PostgreSQL 目标；中间有转换时，作业会在第一个 DDL 时失败，之后的数据丢失。需要改名或类型转换时，不能同时开启这个选项 |
 | PostgreSQL 磁盘被 WAL 占满 | 每个 Postgres-CDC 任务有自己的复制槽 `ds_seatunnel_<任务code>`，作业停止后复制槽仍保留，PostgreSQL 会为它保留 WAL。任务下线不再使用时，执行 `SELECT pg_drop_replication_slot('ds_seatunnel_<任务code>')` 删除；用 `SELECT slot_name, active FROM pg_replication_slots` 查看 |

@@ -233,6 +233,10 @@ export function useDataList() {
               {
                 label: t('menu.db'),
                 key: '/monitor/db'
+              },
+              {
+                label: t('menu.seatunnel_cluster'),
+                key: '/monitor/seatunnel'
               }
             ]
           },

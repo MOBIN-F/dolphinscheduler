@@ -69,6 +69,66 @@ interface TaskExecutor {
   startTime: number
 }
 
+interface SeatunnelOverview {
+  version?: string
+  totalSlot?: number
+  unassignedSlot?: number
+  workers?: number
+  runningJobs?: number
+  pendingJobs?: number
+  finishedJobs?: number
+  failedJobs?: number
+  cancelledJobs?: number
+}
+
+interface SeatunnelEndpoint {
+  url: string
+  reachable: boolean
+  error?: string
+}
+
+interface SeatunnelNode {
+  host: string
+  port: number
+  role: 'MASTER' | 'WORKER' | 'UNKNOWN'
+  active: boolean
+  online: boolean
+  processors?: number
+  processCpuLoad?: number
+  systemCpuLoad?: number
+  heapUsage?: number
+  heapUsed?: string
+  heapMax?: string
+  physicalMemoryTotal?: string
+  physicalMemoryFree?: string
+  threads?: number
+  metrics?: Record<string, string>
+}
+
+interface SeatunnelJob {
+  jobId: string
+  jobName: string
+  jobStatus: string
+  createTime?: string
+  startTime?: string
+  readCount?: number
+  writeCount?: number
+  committedCount?: number
+}
+
+interface SeatunnelCluster {
+  configured: boolean
+  message?: string
+  answeredBy?: string
+  activeMaster?: string
+  rolesFromConfig: boolean
+  queriedAt: number
+  overview?: SeatunnelOverview
+  endpoints: SeatunnelEndpoint[]
+  nodes: SeatunnelNode[]
+  runningJobs: SeatunnelJob[]
+}
+
 export {
   DatabaseRes,
   MasterNode,
@@ -77,5 +137,8 @@ export {
   ServerNode,
   AlertNode,
   WorkflowExecutor,
-  TaskExecutor
+  TaskExecutor,
+  SeatunnelCluster,
+  SeatunnelNode,
+  SeatunnelJob
 }

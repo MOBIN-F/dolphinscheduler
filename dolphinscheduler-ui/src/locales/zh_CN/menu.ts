@@ -43,6 +43,7 @@ export default {
   worker: 'Worker',
   alert_server: 'Alert Server',
   db: 'DB',
+  seatunnel_cluster: 'SeaTunnel',
   statistical_manage: '统计管理',
   statistics: 'Statistics',
   audit_log: '审计日志',

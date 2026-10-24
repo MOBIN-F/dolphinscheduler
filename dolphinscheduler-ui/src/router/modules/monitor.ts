@@ -63,6 +63,17 @@ export default {
       }
     },
     {
+      path: '/monitor/seatunnel',
+      name: 'servers-seatunnel',
+      component: components['monitor-servers-seatunnel'],
+      meta: {
+        title: '服务管理-SeaTunnel',
+        activeMenu: 'monitor',
+        showSide: true,
+        auth: []
+      }
+    },
+    {
       path: '/monitor/db',
       name: 'servers-db',
       component: components['monitor-servers-db'],

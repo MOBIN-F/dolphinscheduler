@@ -209,6 +209,21 @@ public class AiProperties {
          */
         private String cdcServerTimeZone = "Asia/Shanghai";
 
+        /**
+         * The REST addresses of the SeaTunnel cluster separated by commas, e.g. http://node01:8080, for the
+         * SeaTunnel page of the monitor; empty: the nodes of config/hazelcast-client.yaml of the home and the http
+         * port of its seatunnel.yaml.
+         */
+        private String restUrls = "";
+
+        public String getRestUrls() {
+            return restUrls;
+        }
+
+        public void setRestUrls(String restUrls) {
+            this.restUrls = restUrls;
+        }
+
         public String getCdcServerTimeZone() {
             return cdcServerTimeZone;
         }

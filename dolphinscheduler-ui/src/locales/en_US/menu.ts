@@ -42,6 +42,7 @@ export default {
   worker: 'Worker',
   alert_server: 'Alert Server',
   db: 'DB',
+  seatunnel_cluster: 'SeaTunnel',
   statistical_manage: 'Statistical Manage',
   statistics: 'Statistics',
   audit_log: 'Audit Log',

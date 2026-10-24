@@ -20,9 +20,12 @@ package org.apache.dolphinscheduler.api.controller;
 import static org.apache.dolphinscheduler.api.enums.Status.INTERNAL_SERVER_ERROR_ARGS;
 import static org.apache.dolphinscheduler.api.enums.Status.LIST_MASTERS_ERROR;
 import static org.apache.dolphinscheduler.api.enums.Status.QUERY_DATABASE_STATE_ERROR;
+import static org.apache.dolphinscheduler.api.enums.Status.QUERY_SEATUNNEL_CLUSTER_ERROR;
 
+import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelClusterDTO;
 import org.apache.dolphinscheduler.api.exceptions.ApiException;
 import org.apache.dolphinscheduler.api.service.MonitorService;
+import org.apache.dolphinscheduler.api.service.seatunnel.SeatunnelClusterService;
 import org.apache.dolphinscheduler.api.utils.Result;
 import org.apache.dolphinscheduler.common.constants.Constants;
 import org.apache.dolphinscheduler.common.model.Server;
@@ -55,6 +58,9 @@ public class MonitorController extends BaseController {
 
     @Autowired
     private MonitorService monitorService;
+
+    @Autowired
+    private SeatunnelClusterService seatunnelClusterService;
 
     /**
      * server list
@@ -91,6 +97,14 @@ public class MonitorController extends BaseController {
      * @param masterAddress master address in host:port format
      * @return running workflow instance list
      */
+    @Operation(summary = "querySeatunnelCluster", description = "QUERY_SEATUNNEL_CLUSTER_NOTES")
+    @GetMapping(value = "/seatunnel-cluster")
+    @ResponseStatus(HttpStatus.OK)
+    @ApiException(QUERY_SEATUNNEL_CLUSTER_ERROR)
+    public Result<SeatunnelClusterDTO> querySeatunnelCluster() {
+        return Result.success(seatunnelClusterService.cluster());
+    }
+
     @GetMapping(value = "/masters/workflow-executors")
     @ResponseStatus(HttpStatus.OK)
     @ApiException(INTERNAL_SERVER_ERROR_ARGS)

@@ -18,6 +18,9 @@ ai:
     version: 2.3.13
     # SeaTunnel installation on the api server machine, enables the engine validation
     home: /opt/seatunnel-2.3.13
+    # REST addresses of the SeaTunnel cluster for "Monitor > SeaTunnel", e.g. http://node01:8080,http://node02:8080;
+    # empty: the nodes of config/hazelcast-client.yaml of the home above and the http port of its seatunnel.yaml
+    rest-urls: ""
     # Re-export with seatunnel-metadata-exporter/export.sh when more connectors are installed, empty for the built-in
     metadata-path: ""
     check-timeout: 60s

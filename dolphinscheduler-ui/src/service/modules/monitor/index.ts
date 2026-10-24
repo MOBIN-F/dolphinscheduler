@@ -47,3 +47,10 @@ export function queryTaskExecutors(serverAddress: string): any {
     params: { serverAddress }
   })
 }
+
+export function querySeatunnelCluster(): any {
+  return axios({
+    url: '/monitor/seatunnel-cluster',
+    method: 'get'
+  })
+}
