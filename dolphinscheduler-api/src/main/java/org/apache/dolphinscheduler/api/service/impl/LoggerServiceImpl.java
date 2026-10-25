@@ -20,6 +20,7 @@ package org.apache.dolphinscheduler.api.service.impl;
 import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.DOWNLOAD_LOG;
 import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.VIEW_LOG;
 
+import org.apache.dolphinscheduler.api.dto.log.TaskLogTail;
 import org.apache.dolphinscheduler.api.enums.Status;
 import org.apache.dolphinscheduler.api.exceptions.ServiceException;
 import org.apache.dolphinscheduler.api.executor.logging.LogClientDelegate;
@@ -52,6 +53,10 @@ import com.google.common.primitives.Bytes;
 public class LoggerServiceImpl extends BaseServiceImpl implements LoggerService {
 
     private static final String LOG_HEAD_FORMAT = "[LOG-PATH]: %s, [HOST]: %s%s";
+
+    private static final int MAX_TAIL_LINES = 5000;
+
+    private static final int TAIL_PAGE_LINES = 1000;
 
     @Autowired
     private TaskInstanceDao taskInstanceDao;
@@ -179,6 +184,69 @@ public class LoggerServiceImpl extends BaseServiceImpl implements LoggerService 
      * @param limit        limit
      * @return log string data
      */
+    @Override
+    public TaskLogTail tailLog(User loginUser, int taskInstId, int lines, int fromLine) {
+        TaskInstance taskInstance = taskInstanceDao.queryById(taskInstId);
+        if (taskInstance == null) {
+            throw new ServiceException(Status.TASK_INSTANCE_NOT_FOUND);
+        }
+        if (StringUtils.isBlank(taskInstance.getHost())) {
+            throw new ServiceException(Status.TASK_INSTANCE_HOST_IS_NULL);
+        }
+        projectService.checkProjectAndAuthThrowException(loginUser, taskInstance.getProjectCode(), VIEW_LOG);
+        if (StringUtils.isBlank(taskInstance.getLogPath())) {
+            throw new ServiceException(Status.QUERY_TASK_INSTANCE_LOG_ERROR,
+                    "TaskInstanceLogPath is empty, maybe the taskInstance doesn't be dispatched");
+        }
+        int tailLines = Math.max(1, Math.min(lines, MAX_TAIL_LINES));
+        try {
+            if (fromLine < 0) {
+                return tail(taskInstance, tailLines);
+            }
+            String appended = logClientDelegate.getPartLogString(taskInstance, fromLine, TAIL_PAGE_LINES);
+            if (StringUtils.isNotEmpty(appended)) {
+                return new TaskLogTail(fromLine + countLines(appended), appended, false);
+            }
+            // nothing after fromLine: no new line, or the log got shorter, e.g. the middle of it was omitted
+            if (fromLine > 0
+                    && StringUtils.isEmpty(logClientDelegate.getPartLogString(taskInstance, fromLine - 1, 1))) {
+                return tail(taskInstance, tailLines);
+            }
+            return new TaskLogTail(fromLine, "", false);
+        } catch (ServiceException ex) {
+            throw ex;
+        } catch (Throwable ex) {
+            throw new ServiceException(Status.QUERY_TASK_INSTANCE_LOG_ERROR, ex.getMessage(), ex);
+        }
+    }
+
+    /**
+     * @return the last lines of the log, the lineNum is the count of its complete lines: a line being written is read
+     * by the next call
+     */
+    private TaskLogTail tail(TaskInstance taskInstance, int lines) {
+        byte[] bytes = logClientDelegate.getWholeLogBytes(taskInstance);
+        String content = bytes == null ? "" : new String(bytes, StandardCharsets.UTF_8);
+        int end = content.lastIndexOf('\n') + 1;
+        String[] complete = end == 0 ? new String[0] : content.substring(0, end).split("\n", -1);
+        // the last element is the empty text after the last \n
+        int total = Math.max(0, complete.length - 1);
+        StringBuilder message = new StringBuilder(String.format(LOG_HEAD_FORMAT, taskInstance.getLogPath(),
+                taskInstance.getHost(), Constants.SYSTEM_LINE_SEPARATOR));
+        for (int i = Math.max(0, total - lines); i < total; i++) {
+            message.append(StringUtils.removeEnd(complete[i], "\r")).append("\r\n");
+        }
+        return new TaskLogTail(total, message.toString(), true);
+    }
+
+    /**
+     * @param page the lines of a page of the log, each one ends with \r\n
+     */
+    public static int countLines(String page) {
+        int count = StringUtils.countMatches(page, "\r\n");
+        return page.endsWith("\r\n") ? count : count + 1;
+    }
+
     private String queryLog(TaskInstance taskInstance, int skipLineNum, int limit) {
         final String logPath = taskInstance.getLogPath();
         log.info("Query task instance log, taskInstanceId:{}, taskInstanceName:{}, host: {}, logPath:{}",

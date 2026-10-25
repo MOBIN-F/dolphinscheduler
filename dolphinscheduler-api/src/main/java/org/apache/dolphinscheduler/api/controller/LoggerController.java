@@ -20,6 +20,7 @@ package org.apache.dolphinscheduler.api.controller;
 import static org.apache.dolphinscheduler.api.enums.Status.DOWNLOAD_TASK_INSTANCE_LOG_FILE_ERROR;
 import static org.apache.dolphinscheduler.api.enums.Status.QUERY_TASK_INSTANCE_LOG_ERROR;
 
+import org.apache.dolphinscheduler.api.dto.log.TaskLogTail;
 import org.apache.dolphinscheduler.api.exceptions.ApiException;
 import org.apache.dolphinscheduler.api.service.LoggerService;
 import org.apache.dolphinscheduler.api.utils.Result;
@@ -76,6 +77,31 @@ public class LoggerController extends BaseController {
                                             @RequestParam(value = "skipLineNum") int skipNum,
                                             @RequestParam(value = "limit") int limit) {
         return loggerService.queryLog(loginUser, taskInstanceId, skipNum, limit);
+    }
+
+    /**
+     * the end of the task log, then the lines appended to it, like tail -f
+     *
+     * @param loginUser      login user
+     * @param taskInstanceId task instance id
+     * @param lines          how many lines of the end
+     * @param fromLine       the lineNum of the previous call, negative for the end of the log
+     * @return the lines and the lineNum of the next call
+     */
+    @Operation(summary = "tailLog", description = "TAIL_TASK_LOG_NOTES")
+    @Parameters({
+            @Parameter(name = "taskInstanceId", description = "TASK_ID", required = true, schema = @Schema(implementation = int.class, example = "100")),
+            @Parameter(name = "lines", description = "LIMIT", schema = @Schema(implementation = int.class, example = "500")),
+            @Parameter(name = "fromLine", description = "SKIP_LINE_NUM", schema = @Schema(implementation = int.class, example = "-1"))
+    })
+    @GetMapping(value = "/tail")
+    @ResponseStatus(HttpStatus.OK)
+    @ApiException(QUERY_TASK_INSTANCE_LOG_ERROR)
+    public Result<TaskLogTail> tailLog(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+                                       @RequestParam(value = "taskInstanceId") int taskInstanceId,
+                                       @RequestParam(value = "lines", required = false, defaultValue = "500") int lines,
+                                       @RequestParam(value = "fromLine", required = false, defaultValue = "-1") int fromLine) {
+        return Result.success(loggerService.tailLog(loginUser, taskInstanceId, lines, fromLine));
     }
 
     /**

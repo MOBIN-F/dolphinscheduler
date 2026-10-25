@@ -241,7 +241,10 @@ export default defineComponent({
       taskModalVisible.value = false
       viewLog(taskId, taskType)
 
-      getLogs()
+      // the log modal follows the end of the log of a SeaTunnel task, it loads the whole log on demand
+      if (taskType !== 'SEATUNNEL') {
+        getLogs()
+      }
     }
 
     const getLogs = () => {
@@ -440,7 +443,8 @@ export default defineComponent({
             logRef={nodeVariables.logRef}
             row={nodeVariables.row}
             showDownloadLog={true}
-            followTail={nodeVariables.logTaskType === 'SEATUNNEL'}
+            taskInstanceId={nodeVariables.logTaskId}
+            defaultTail={nodeVariables.logTaskType === 'SEATUNNEL'}
             logLoadingRef={nodeVariables.logLoadingRef}
             onConfirmModal={onConfirmModal}
             onRefreshLogs={refreshLogs}

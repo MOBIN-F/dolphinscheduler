@@ -154,7 +154,10 @@ const BatchTaskInstance = defineComponent({
       () => variables.showModalRef,
       () => {
         if (variables.showModalRef) {
-          getLogs(variables.row)
+          // the log modal follows the end of the log of a SeaTunnel task, it loads the whole log on demand
+          if ((variables.row as any)?.taskType !== 'SEATUNNEL') {
+            getLogs(variables.row)
+          }
         } else {
           variables.row = {}
           variables.logRef = ''
@@ -291,7 +294,8 @@ const BatchTaskInstance = defineComponent({
           showModalRef={this.showModalRef}
           logRef={this.logRef}
           row={this.row}
-          followTail={(this.row as any)?.taskType === 'SEATUNNEL'}
+          taskInstanceId={(this.row as any)?.id}
+          defaultTail={(this.row as any)?.taskType === 'SEATUNNEL'}
           logLoadingRef={this.logLoadingRef}
           onConfirmModal={onConfirmModal}
           onRefreshLogs={refreshLogs}

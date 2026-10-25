@@ -258,6 +258,11 @@ export default {
     warning_too_large_parallelism_number: '并行度设置太大了, 最好不要超过10.'
   },
   task: {
+    log_tail: '实时跟踪',
+    log_full: '完整日志',
+    log_tailing_tip:
+      '实时跟踪中：显示最后 {lines} 行，每 {seconds}s 更新；点“完整日志”查看全部',
+    log_tail_failed: '实时跟踪已暂停：获取日志失败，点“刷新”重试',
     log_to_top: '回到顶部',
     log_to_bottom: '滚到最新',
     on_line: '上线',

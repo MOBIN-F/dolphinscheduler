@@ -16,11 +16,19 @@
  */
 
 import { axios } from '@/service/service'
-import { LogReq } from './types'
+import { LogReq, TailLogReq } from './types'
 
 export function queryLog(params: LogReq): any {
   return axios({
     url: '/log/detail',
+    method: 'get',
+    params
+  })
+}
+
+export function tailLog(params: TailLogReq): any {
+  return axios({
+    url: '/log/tail',
     method: 'get',
     params
   })

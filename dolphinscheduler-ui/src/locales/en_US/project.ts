@@ -264,6 +264,12 @@ export default {
       'The parallelism number is too large. It is better not to be over 10.'
   },
   task: {
+    log_tail: 'Follow',
+    log_full: 'Whole log',
+    log_tailing_tip:
+      'Following: the last {lines} lines, updated every {seconds}s; click "Whole log" for all of it',
+    log_tail_failed:
+      'Following paused: the log could not be read, click "Refresh" to retry',
     log_to_top: 'Back to top',
     log_to_bottom: 'Latest',
     on_line: 'Online',

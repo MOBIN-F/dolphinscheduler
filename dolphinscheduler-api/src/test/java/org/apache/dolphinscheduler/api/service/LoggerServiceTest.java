@@ -29,6 +29,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
 import org.apache.dolphinscheduler.api.AssertionsHelper;
+import org.apache.dolphinscheduler.api.dto.log.TaskLogTail;
 import org.apache.dolphinscheduler.api.enums.Status;
 import org.apache.dolphinscheduler.api.exceptions.ServiceException;
 import org.apache.dolphinscheduler.api.executor.logging.LogClientDelegate;
@@ -133,6 +134,72 @@ public class LoggerServiceTest {
         taskInstance.setLogPath("");
         assertThrowsServiceException(Status.QUERY_TASK_INSTANCE_LOG_ERROR,
                 () -> loggerService.queryLog(loginUser, 1, 1, 1));
+    }
+
+    @Test
+    public void testTailLog() {
+        User loginUser = new User();
+        loginUser.setId(1);
+        TaskInstance taskInstance = new TaskInstance();
+        taskInstance.setHost("127.0.0.1:" + nettyServerPort);
+        taskInstance.setLogPath("/temp/log");
+        when(taskInstanceDao.queryById(1)).thenReturn(taskInstance);
+        StringBuilder file = new StringBuilder();
+        for (int i = 1; i <= 2000; i++) {
+            file.append("line ").append(i).append('\n');
+        }
+        // a line being written: read by the next call
+        file.append("line 2001 half");
+        when(logClientDelegate.getWholeLogBytes(taskInstance))
+                .thenReturn(file.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        // the end of the log
+        TaskLogTail tail = loggerService.tailLog(loginUser, 1, 3, -1);
+        Assertions.assertTrue(tail.isReset());
+        Assertions.assertEquals(2000, tail.getLineNum());
+        Assertions.assertTrue(tail.getMessage().startsWith("[LOG-PATH]: /temp/log, [HOST]: 127.0.0.1:18080"));
+        Assertions.assertTrue(tail.getMessage().endsWith("line 1998\r\nline 1999\r\nline 2000\r\n"),
+                tail.getMessage());
+        // at most 5000 lines: the whole log here
+        String all = loggerService.tailLog(loginUser, 1, 100000, -1).getMessage();
+        Assertions.assertTrue(all.contains(System.lineSeparator() + "line 1\r\nline 2\r\n"), all.substring(0, 80));
+        Assertions.assertTrue(all.endsWith("line 2000\r\n"));
+
+        // the lines appended
+        when(logClientDelegate.getPartLogString(taskInstance, 2000, 1000))
+                .thenReturn("line 2001\r\nline 2002\r\n");
+        tail = loggerService.tailLog(loginUser, 1, 3, 2000);
+        Assertions.assertFalse(tail.isReset());
+        Assertions.assertEquals(2002, tail.getLineNum());
+        Assertions.assertEquals("line 2001\r\nline 2002\r\n", tail.getMessage());
+
+        // nothing new
+        when(logClientDelegate.getPartLogString(taskInstance, 2002, 1000)).thenReturn("");
+        when(logClientDelegate.getPartLogString(taskInstance, 2001, 1)).thenReturn("line 2002\r\n");
+        tail = loggerService.tailLog(loginUser, 1, 3, 2002);
+        Assertions.assertFalse(tail.isReset());
+        Assertions.assertEquals(2002, tail.getLineNum());
+        Assertions.assertEquals("", tail.getMessage());
+
+        // the log got shorter: the end again
+        when(logClientDelegate.getPartLogString(taskInstance, 9000, 1000)).thenReturn("");
+        when(logClientDelegate.getPartLogString(taskInstance, 8999, 1)).thenReturn("");
+        tail = loggerService.tailLog(loginUser, 1, 3, 9000);
+        Assertions.assertTrue(tail.isReset());
+        Assertions.assertEquals(2000, tail.getLineNum());
+
+        // the permission of view log
+        doThrow(new ServiceException(Status.USER_NO_OPERATION_PERM)).when(projectService)
+                .checkProjectAndAuthThrowException(loginUser, taskInstance.getProjectCode(), VIEW_LOG);
+        assertThrowsServiceException(Status.USER_NO_OPERATION_PERM, () -> loggerService.tailLog(loginUser, 1, 3, -1));
+        assertThrowsServiceException(Status.TASK_INSTANCE_NOT_FOUND, () -> loggerService.tailLog(loginUser, 2, 3, -1));
+    }
+
+    @Test
+    public void testCountLines() {
+        Assertions.assertEquals(2, LoggerServiceImpl.countLines("a\r\nb\r\n"));
+        Assertions.assertEquals(2, LoggerServiceImpl.countLines("a\r\nb"));
+        Assertions.assertEquals(1, LoggerServiceImpl.countLines("a"));
     }
 
     @Test

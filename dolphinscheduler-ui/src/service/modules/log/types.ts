@@ -24,4 +24,9 @@ interface LogReq extends IdReq {
   skipLineNum: number
 }
 
-export { IdReq, LogReq }
+interface TailLogReq extends IdReq {
+  lines: number
+  fromLine: number
+}
+
+export { IdReq, LogReq, TailLogReq }

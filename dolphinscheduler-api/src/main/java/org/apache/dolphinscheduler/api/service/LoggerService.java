@@ -17,6 +17,7 @@
 
 package org.apache.dolphinscheduler.api.service;
 
+import org.apache.dolphinscheduler.api.dto.log.TaskLogTail;
 import org.apache.dolphinscheduler.api.utils.Result;
 import org.apache.dolphinscheduler.dao.entity.ResponseTaskLog;
 import org.apache.dolphinscheduler.dao.entity.User;
@@ -33,6 +34,17 @@ public interface LoggerService {
      * @return log string data
      */
     Result<ResponseTaskLog> queryLog(User loginUser, int taskInstId, int skipLineNum, int limit);
+
+    /**
+     * the end of the log, then the lines appended to it, like tail -f
+     *
+     * @param loginUser  login user
+     * @param taskInstId task instance id
+     * @param lines      how many lines of the end
+     * @param fromLine   the lineNum of the previous call, negative for the end of the log
+     * @return the lines and the lineNum of the next call
+     */
+    TaskLogTail tailLog(User loginUser, int taskInstId, int lines, int fromLine);
 
     /**
      * get log size
