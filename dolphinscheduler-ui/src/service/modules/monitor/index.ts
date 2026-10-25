@@ -54,3 +54,11 @@ export function querySeatunnelCluster(): any {
     method: 'get'
   })
 }
+
+export function queryKafkaLag(all: boolean): any {
+  return axios({
+    url: '/monitor/kafka-lag',
+    method: 'get',
+    params: { all }
+  })
+}

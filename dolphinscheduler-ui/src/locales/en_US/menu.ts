@@ -43,6 +43,7 @@ export default {
   alert_server: 'Alert Server',
   db: 'DB',
   seatunnel_cluster: 'SeaTunnel',
+  kafka_lag: 'Kafka Consumer Lag',
   statistical_manage: 'Statistical Manage',
   statistics: 'Statistics',
   audit_log: 'Audit Log',

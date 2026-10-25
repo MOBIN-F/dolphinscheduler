@@ -23,6 +23,7 @@
 - 聊天记录按任务保存、清空；只读查看节点时也显示三栏和历史对话
 - Http 接口字段推断、查看接口响应原文
 - **SeaTunnel 任务日志实时跟踪**：打开 SeaTunnel 任务的日志时，直接显示最后 500 行并每 2s 追加新输出（类似 `tail -f`），不再先加载完整日志；点“完整日志”按原方式加载全部，点“实时跟踪”切回。其他任务类型默认仍是完整日志，也可以手动切到实时跟踪
+- **监控中心 → 服务管理 → Kafka 消费延迟**：列出所有 Kafka 来源的 SeaTunnel 任务（默认只看运行中），显示消费者组、topic、总 lag、lag 变化、消费速率和各分区明细，每 30s 自动刷新；停掉的任务也能看到积压了多少
 - **监控中心 → 服务管理 → SeaTunnel**：查看 SeaTunnel 集群的 active master、各节点（Master / Worker / 离线）及其 CPU、堆内存、线程数，集群概况（slot、各状态作业数）和运行中的作业（读 / 写 / 提交条数，被恢复或重启过的作业会有提示），每 30s 自动刷新
 - **SeaTunnel 配置（连接管理）**：在安全中心维护 Kafka / MySQL / PostgreSQL / ClickHouse / HTTP / S3 连接，并按用户授权。在 AI 助手顶部选择来源和目标后，AI 会自动读取字段并做对齐。脚本中的密码以 `${stconn.<标识>.<字段>}` 引用，任务运行时由 master 注入。
 
@@ -202,6 +203,7 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | 11 | 按数据源类型、实例过滤后点“导出 CSV” | CSV 内容和页面一致，可用于迁移时核对受影响的表 |
 | 11b | 运行一个 SeaTunnel 流作业（Zeta，cluster 模式），在它运行时再手动运行一次同一任务 | 第二次直接失败，日志提示“集群中已有同名作业 <id> 处于 RUNNING 状态，为避免重复运行，本次不提交”；任务日志开头有一行“SeaTunnel 集群的 REST 地址：…”，列出各节点的 8080 |
 | 11d | 打开一个运行中的 SeaTunnel 任务的日志 | 立即显示最后 500 行并停在底部，上方提示“实时跟踪中”，新的进度块每隔几秒自动出现；点“完整日志”加载全部日志 |
+| 11e | 监控中心 → 服务管理 → Kafka 消费延迟，关闭“只看运行中” | 列出 Kafka 来源的 SeaTunnel 任务；运行中任务的总 lag 与 `kafka-consumer-groups.sh --describe --group <组>` 的结果一致；展开一行可看到各分区的最新 offset、已提交 offset 和 lag |
 | 11c | 监控中心 → 服务管理 → SeaTunnel | 显示 Active Master、各节点卡片（Master / Worker）、集群概况和运行中的作业；“REST 地址”一行全部为绿色 |
 | 12 | 工作流定义 → 定时，在“AI 设置定时”中输入“每个工作日早上 9 点，北京时间，从下周一开始到年底”，点“生成” | 显示表达式 `0 0 9 ? * MON-FRI *`、起止时间、时区和未来 5 次执行时间；点“应用”后填入表单 |
 
@@ -243,6 +245,7 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | 任务日志提示“通过 REST 查询 … 失败，改用 seatunnel.sh” | worker 访问不到集群的 REST 接口时，改用 `seatunnel.sh -j / -l / -can`（以登录 shell 执行），只能输出状态、不能输出读写条数，日志中会写出失败原因。REST 地址默认取 worker 上 `$SEATUNNEL_HOME/config/hazelcast-client.yaml` 中各节点的主机，加上 `seatunnel.yaml` 的 `http.port`；开启了 `enable-basic-auth` 时自动使用其中的用户名和密码。地址不对时，在 DS 环境配置中指定：`export SEATUNNEL_REST_URLS=http://node01:8080,http://node02:8080,http://node03:8080`。worker 需要能访问这些端口。同一台机器上同时运行 master 和 worker 时，只有先启动的那个占到 8080，另一个可以改用其他端口并写进 `SEATUNNEL_REST_URLS` |
 | 运行 SeaTunnel 任务时提示“集群中已有同名作业 … 为避免重复运行，本次不提交” | 提交前 worker 通过 REST（不可用时用 `seatunnel.sh -l`）检查集群中有没有同名、未结束的作业，避免同一作业运行两份。作业名优先取“其他参数”中的 `-n`，其次是配置 `env` 中的 `job.name`，都没有时 DS 自动加上 `-n '<任务名>'`。确认原作业应该停止时，在 DS 中停止原任务实例，或在集群执行提示中的 `seatunnel.sh -can <job id>`，再重新运行。不同任务请使用不同的作业名。集群查询失败时只记录警告，照常提交。不建议把集群的 `job-schedule-strategy` 改成 `WAIT`，否则 slot 不足时重复的作业会一直排队 |
 | SeaTunnel 任务日志提示“实时跟踪已暂停：获取日志失败” | 实时跟踪通过 api-server 读取 worker 上的日志（`/log/tail`），读取失败（例如 worker 重启中）时停止轮询，避免反复报错。点“刷新”重新开始跟踪，或点“完整日志”。第一次打开时会读取整个日志文件再取末尾：流作业的日志已被压缩到 3MB 以内，很快；升级前产生、未压缩的大日志，耗时与“下载日志”相同。日志被压缩后，跟踪会自动重新取末尾 |
+| Kafka 消费延迟页面的 lag 怎么算、为什么显示“未提交”或“无法确定” | lag = 各分区最新 offset − 消费者组已提交的 offset，由 api-server 用 Kafka AdminClient 读取，只读位点、不加入消费者组，对作业没有影响；结果缓存 30s。SeaTunnel 在 checkpoint 时提交位点，所以 lag 会随 checkpoint 间隔波动。消费者组取任务配置中的 `consumer.group`，没写时为 SeaTunnel 默认的 `SeaTunnel-Consumer-Group`（多个任务共用时页面会提示，位点会互相影响，建议每个任务使用自己的组）。“未提交”：该组还没有提交过位点（作业没运行过，或还没完成第一次 checkpoint）。“无法确定”：组名、topic 或地址使用了 `${参数}`，或配置了 `commit_on_checkpoint = false`，或地址不是已登记的 SeaTunnel 连接、且需要认证（请在安全中心登记该 Kafka 连接）。api-server 需要能访问 Kafka，连接的账号需要读取该消费者组位点的权限（group 的 DESCRIBE） |
 | 监控中心的 SeaTunnel 页面显示“未配置 SeaTunnel 集群”或“无法访问 SeaTunnel 集群” | 页面由 api-server 调用 SeaTunnel 各节点的 REST 接口（`seatunnel.yaml` 的 `http.enable-http`，默认 8080）获取数据，任一节点答复即可，结果缓存 10s。地址默认取 `ai.seatunnel.home` 下 `config/hazelcast-client.yaml` 中各节点的主机加 `seatunnel.yaml` 的 `http.port`；也可以在 `application.yaml` 中直接指定 `ai.seatunnel.rest-urls: http://node01:8080,http://node02:8080,http://node03:8080`，修改后重启 api-server。api-server 需要能访问这些端口；无法访问时页面会列出每个地址的失败原因。节点角色（Master / Worker）按 `hazelcast-master.yaml`、`hazelcast-worker.yaml` 中的端口推断，active master 以集群返回的为准；在 `hazelcast-client.yaml` 中配置了、但不在集群中的节点显示为“离线” |
 | 流作业的任务日志中有一行“[DolphinScheduler] 已省略 N 行日志（… ~ …）” | 流作业（`job.mode = "STREAMING"`）一直运行，客户端每分钟输出一次进度，日志会越来越大；DS 页面查看日志时逐行渲染，文件太大会打不开。worker 每 5 分钟检查一次，超过 3MB（约 3.5 万行）时只保留开头 256KB（启动命令、配置、job id）和最近 1.5MB（约最近 20 小时），中间换成这一行说明，日志输出频率和内容不变。压缩时会短暂暂停该任务的日志写入，不会丢行。可在 DS 环境配置中调整（单位 KB）：`SEATUNNEL_TASK_LOG_MAX_KB`（默认 3072，0 表示不压缩）、`SEATUNNEL_TASK_LOG_HEAD_KB`（默认 256）、`SEATUNNEL_TASK_LOG_TAIL_KB`（默认 1536），不建议上限超过 5MB |
 | 勾选“同步表结构变更”后，生成的配置去掉了 Sql 等转换 | SeaTunnel 2.3.13 只有 MySQL-CDC 支持同步 DDL（新增、修改、删除、重命名字段），并且来源必须直接写入 Jdbc 的 MySQL / PostgreSQL 目标；中间有转换时，作业会在第一个 DDL 时失败，之后的数据丢失。需要改名或类型转换时，不能同时开启这个选项 |

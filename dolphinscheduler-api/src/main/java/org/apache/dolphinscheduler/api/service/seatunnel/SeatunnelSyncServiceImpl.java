@@ -87,9 +87,6 @@ import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-
 @Service
 @Slf4j
 public class SeatunnelSyncServiceImpl extends BaseServiceImpl implements SeatunnelSyncService {
@@ -100,7 +97,6 @@ public class SeatunnelSyncServiceImpl extends BaseServiceImpl implements Seatunn
     private static final int MAX_MESSAGE_LENGTH = 2000;
     private static final int TOP_OBJECTS = 10;
     private static final int MAX_EXPORT_ROWS = 200000;
-    private static final int MAX_CONFIG_LINES = 100000;
 
     private final SeatunnelSyncRelationDao relationDao;
     private final SeatunnelSyncTaskDao syncTaskDao;
@@ -480,32 +476,7 @@ public class SeatunnelSyncServiceImpl extends BaseServiceImpl implements Seatunn
      * The config of the task: the script, or the file of the resource center.
      */
     private String config(TaskDefinition task) {
-        ObjectNode params = JSONUtils.parseObject(task.getTaskParams());
-        if (params == null) {
-            throw new IllegalStateException("the task parameters can not be read");
-        }
-        JsonNode useCustom = params.path("useCustom");
-        if (useCustom.isMissingNode() || useCustom.isNull() || useCustom.asBoolean()) {
-            return params.path("rawScript").asText("");
-        }
-        JsonNode resources = params.path("resourceList");
-        String resource = resources.isArray() && resources.size() > 0
-                ? resources.get(0).path("resourceName").asText("")
-                : "";
-        if (resource.isEmpty()) {
-            throw new IllegalStateException("the task uses a config file of the resource center, but none is set");
-        }
-        StorageOperator storage = storageOperator.getIfAvailable();
-        if (storage == null) {
-            throw new IllegalStateException("the resource center is not configured, the config file " + resource
-                    + " can not be read");
-        }
-        try {
-            return String.join("\n", storage.fetchFileContent(resource, 0, MAX_CONFIG_LINES));
-        } catch (Exception e) {
-            throw new IllegalStateException("failed to read the config file " + resource + ": "
-                    + SeatunnelObjectExpander.message(e), e);
-        }
+        return SeatunnelTaskConfigs.read(task, storageOperator.getIfAvailable());
     }
 
     /**

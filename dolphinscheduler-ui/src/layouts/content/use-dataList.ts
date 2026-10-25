@@ -237,6 +237,10 @@ export function useDataList() {
               {
                 label: t('menu.seatunnel_cluster'),
                 key: '/monitor/seatunnel'
+              },
+              {
+                label: t('menu.kafka_lag'),
+                key: '/monitor/kafka-lag'
               }
             ]
           },

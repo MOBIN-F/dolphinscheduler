@@ -621,6 +621,7 @@ public enum Status {
             "Can not name the task, write or generate the config with a source and a sink first",
             "无法生成任务名称，请先编写或生成包含来源和目标的配置"),
     QUERY_SEATUNNEL_CLUSTER_ERROR(1405015, "Failed to query the SeaTunnel cluster", "查询 SeaTunnel 集群失败"),
+    QUERY_KAFKA_LAG_ERROR(1405016, "Failed to query the lag of the Kafka consumer groups", "查询 Kafka 消费延迟失败"),
     ;
 
     @Getter

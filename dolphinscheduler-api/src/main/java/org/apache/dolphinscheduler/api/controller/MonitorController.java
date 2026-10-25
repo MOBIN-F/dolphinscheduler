@@ -20,11 +20,14 @@ package org.apache.dolphinscheduler.api.controller;
 import static org.apache.dolphinscheduler.api.enums.Status.INTERNAL_SERVER_ERROR_ARGS;
 import static org.apache.dolphinscheduler.api.enums.Status.LIST_MASTERS_ERROR;
 import static org.apache.dolphinscheduler.api.enums.Status.QUERY_DATABASE_STATE_ERROR;
+import static org.apache.dolphinscheduler.api.enums.Status.QUERY_KAFKA_LAG_ERROR;
 import static org.apache.dolphinscheduler.api.enums.Status.QUERY_SEATUNNEL_CLUSTER_ERROR;
 
+import org.apache.dolphinscheduler.api.dto.seatunnel.KafkaLagVO;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelClusterDTO;
 import org.apache.dolphinscheduler.api.exceptions.ApiException;
 import org.apache.dolphinscheduler.api.service.MonitorService;
+import org.apache.dolphinscheduler.api.service.seatunnel.KafkaLagService;
 import org.apache.dolphinscheduler.api.service.seatunnel.SeatunnelClusterService;
 import org.apache.dolphinscheduler.api.utils.Result;
 import org.apache.dolphinscheduler.common.constants.Constants;
@@ -49,6 +52,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 @Tag(name = "MONITOR_TAG")
@@ -61,6 +66,9 @@ public class MonitorController extends BaseController {
 
     @Autowired
     private SeatunnelClusterService seatunnelClusterService;
+
+    @Autowired
+    private KafkaLagService kafkaLagService;
 
     /**
      * server list
@@ -103,6 +111,18 @@ public class MonitorController extends BaseController {
     @ApiException(QUERY_SEATUNNEL_CLUSTER_ERROR)
     public Result<SeatunnelClusterDTO> querySeatunnelCluster() {
         return Result.success(seatunnelClusterService.cluster());
+    }
+
+    @Operation(summary = "queryKafkaLag", description = "QUERY_KAFKA_LAG_NOTES")
+    @Parameters({
+            @Parameter(name = "all", description = "false: only the tasks whose last run is running", schema = @Schema(implementation = boolean.class, example = "false"))
+    })
+    @GetMapping(value = "/kafka-lag")
+    @ResponseStatus(HttpStatus.OK)
+    @ApiException(QUERY_KAFKA_LAG_ERROR)
+    public Result<List<KafkaLagVO>> queryKafkaLag(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+                                                  @RequestParam(value = "all", required = false, defaultValue = "false") boolean all) {
+        return Result.success(kafkaLagService.lags(loginUser, all));
     }
 
     @GetMapping(value = "/masters/workflow-executors")

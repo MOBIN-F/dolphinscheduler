@@ -54,6 +54,38 @@ export default {
     worker_no_data_result_desc:
       'Currently, there are no worker nodes exist, please create a worker node and refresh this page'
   },
+  kafka_lag: {
+    only_running: 'Running only',
+    search: 'Search task / topic / consumer group',
+    refresh: 'Refresh',
+    sampled_at: 'Sampled at',
+    tasks: 'Kafka source tasks',
+    running_tasks: 'Running',
+    total_lag: 'Total lag',
+    growing: 'Lag growing',
+    hint: 'Lag = the latest offset of each partition minus the offset committed by the consumer group. SeaTunnel commits the offsets at the checkpoints, the lag goes up and down with the checkpoint interval; the change and the rate compare with the previous sample (about 30s ago)',
+    task_name: 'Task',
+    project: 'Project',
+    state: 'State',
+    never_run: 'Never run',
+    consumer_group: 'Consumer group',
+    topics: 'Topics',
+    connection: 'Kafka connection',
+    lag: 'Total lag',
+    lag_change: 'Lag change',
+    consume_rate: 'Consume rate',
+    per_second: 'msg/s',
+    committed_partitions: 'Committed / partitions',
+    not_committed: 'Not committed',
+    unknown: 'Unknown',
+    error: 'Failed',
+    partition: 'Partition',
+    end_offset: 'Latest offset',
+    committed_offset: 'Committed offset',
+    no_data: 'No SeaTunnel task reads Kafka',
+    no_running:
+      'No running task reads Kafka, turn off "Running only" to see all of them'
+  },
   seatunnel: {
     active_master: 'Active Master',
     no_active_master: 'Not found',

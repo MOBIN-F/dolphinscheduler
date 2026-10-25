@@ -74,6 +74,17 @@ export default {
       }
     },
     {
+      path: '/monitor/kafka-lag',
+      name: 'servers-kafka-lag',
+      component: components['monitor-servers-kafka-lag'],
+      meta: {
+        title: '服务管理-Kafka 消费延迟',
+        activeMenu: 'monitor',
+        showSide: true,
+        auth: []
+      }
+    },
+    {
       path: '/monitor/db',
       name: 'servers-db',
       component: components['monitor-servers-db'],

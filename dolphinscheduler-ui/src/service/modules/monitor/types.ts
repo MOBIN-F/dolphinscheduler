@@ -129,6 +129,37 @@ interface SeatunnelCluster {
   runningJobs: SeatunnelJob[]
 }
 
+interface KafkaPartitionLag {
+  topic: string
+  partition: number
+  endOffset: number
+  committedOffset?: number
+  lag?: number
+}
+
+interface KafkaLag {
+  taskCode: number
+  taskName: string
+  projectCode: number
+  projectName?: string
+  workflowCode?: number
+  lastRunState?: string
+  lastRunStartTime?: string
+  connKey?: string
+  address?: string
+  consumerGroup: string
+  topics: string
+  totalLag?: number
+  lagChange?: number
+  consumeRate?: number
+  partitions: number
+  committedPartitions: number
+  partitionLags: KafkaPartitionLag[]
+  status: 'OK' | 'NOT_COMMITTED' | 'UNKNOWN' | 'ERROR'
+  message?: string
+  sampledAt: number
+}
+
 export {
   DatabaseRes,
   MasterNode,
@@ -140,5 +171,7 @@ export {
   TaskExecutor,
   SeatunnelCluster,
   SeatunnelNode,
-  SeatunnelJob
+  SeatunnelJob,
+  KafkaLag,
+  KafkaPartitionLag
 }
