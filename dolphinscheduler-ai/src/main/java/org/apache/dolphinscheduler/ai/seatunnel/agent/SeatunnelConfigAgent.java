@@ -20,6 +20,7 @@ package org.apache.dolphinscheduler.ai.seatunnel.agent;
 import org.apache.dolphinscheduler.ai.connection.ConnectionConfigChecker;
 import org.apache.dolphinscheduler.ai.connection.ConnectionSelection;
 import org.apache.dolphinscheduler.ai.connection.ConnectionType;
+import org.apache.dolphinscheduler.ai.connection.SinkSchemaHint;
 import org.apache.dolphinscheduler.ai.connection.SinkTableChecker;
 import org.apache.dolphinscheduler.ai.seatunnel.metadata.ConnectorMetadataRepository;
 import org.apache.dolphinscheduler.ai.seatunnel.tuning.SeatunnelTuner;
@@ -46,6 +47,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -67,7 +70,10 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.PartialThinking;
+import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.model.output.FinishReason;
 
 /**
  * The SeaTunnel config assistant: generates or modifies a SeaTunnel config through a conversation, grounded by the
@@ -83,6 +89,14 @@ public class SeatunnelConfigAgent {
     private static final Logger log = LoggerFactory.getLogger(SeatunnelConfigAgent.class);
 
     private static final int MAX_TOOL_ROUNDS = 12;
+
+    /**
+     * How many times a reply cut by the token limit is continued
+     */
+    static final int MAX_CONTINUATIONS = 3;
+
+    static final String CONTINUE_PROMPT = "你的上一条回复因长度限制被截断。请从截断处直接继续输出，不要重复已经输出的内容，"
+            + "也不要加任何说明。";
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final int MAX_HISTORY_MESSAGES = 20;
     private static final Pattern CODE_BLOCK = Pattern.compile("```(\\w*)[ \\t]*\\r?\\n(.*?)```", Pattern.DOTALL);
@@ -90,7 +104,20 @@ public class SeatunnelConfigAgent {
     private final StreamingChatModel mainModel;
     private final ChatModel fastModel;
     private final int maxTokens;
+    /**
+     * How long the model may send nothing
+     */
     private final Duration timeout;
+
+    /**
+     * How long a model call may take, while it sends something
+     */
+    private Duration maxCallDuration = Duration.ofMinutes(15);
+
+    /**
+     * The waits before the retries of a model call that failed before any output
+     */
+    private long[] retryBackoffMillis = {2000, 6000};
     private final ConnectorMetadataRepository metadataRepository;
     private final HoconValidator validator;
     private final SeatunnelEngineChecker engineChecker;
@@ -139,6 +166,24 @@ public class SeatunnelConfigAgent {
      */
     public SeatunnelConfigAgent withTuner(SeatunnelTuner tuner) {
         this.tuner = tuner;
+        return this;
+    }
+
+    /**
+     * @param maxCallDuration how long a model call may take while it sends something
+     */
+    public SeatunnelConfigAgent withMaxCallDuration(Duration maxCallDuration) {
+        if (maxCallDuration != null && !maxCallDuration.isNegative() && !maxCallDuration.isZero()) {
+            this.maxCallDuration = maxCallDuration;
+        }
+        return this;
+    }
+
+    /**
+     * @param retryBackoffMillis the waits before the retries of a model call that failed before any output
+     */
+    public SeatunnelConfigAgent withRetryBackoff(long... retryBackoffMillis) {
+        this.retryBackoffMillis = retryBackoffMillis.clone();
         return this;
     }
 
@@ -203,7 +248,7 @@ public class SeatunnelConfigAgent {
                 }
             }
         }
-        config = formatted(config, rules);
+        config = formatted(config, rules, toolContext);
         // Only the config gets the real credentials back, the text shown in the chat keeps them masked
         listener.onProposal(new SeatunnelProposal(redactor.restoreConfig(config), CredentialRedactor.mask(explanation),
                 local, engine, fixAttempts));
@@ -214,13 +259,15 @@ public class SeatunnelConfigAgent {
      * @return the config with its SELECT queries on several lines, the config itself when the formatted one does
      *         not pass the local validation
      */
-    private String formatted(String config, List<ConnectionSelection> rules) {
+    private String formatted(String config, List<ConnectionSelection> rules, ToolContext toolContext) {
         String formatted = SqlFormatter.formatQueries(config);
         if (formatted.equals(config)) {
             return config;
         }
-        ValidationResult before = withConnectionRules(validator.validate(config), config, rules);
-        ValidationResult after = withConnectionRules(validator.validate(formatted), formatted, rules);
+        ValidationResult before = withConnectionRules(validator.validate(config), config, rules,
+                toolContext.describedTables());
+        ValidationResult after = withConnectionRules(validator.validate(formatted), formatted, rules,
+                toolContext.describedTables());
         return after.valid() || !before.valid() && after.errors().size() <= before.errors().size() ? formatted
                 : config;
     }
@@ -256,7 +303,7 @@ public class SeatunnelConfigAgent {
         while (true) {
             listener.onStatus(AgentEventListener.STATUS_VALIDATING_LOCAL, null);
             ProgressSteps.Started localStep = steps.start(AgentStep.VALIDATE_LOCAL, Map.of());
-            local = withConnectionRules(validator.validate(config), config, rules);
+            local = withConnectionRules(validator.validate(config), config, rules, toolContext.describedTables());
             localStep.end(SeatunnelTools.validationReport(local));
             engine = ValidationResult.skipped(ValidationResult.STAGE_ENGINE, "local validation failed");
             if (local.valid()) {
@@ -355,7 +402,7 @@ public class SeatunnelConfigAgent {
                 throw new CancelledException();
             }
             ProgressSteps.Started thinking = steps.start(AgentStep.THINKING, Map.of());
-            ChatResponse response = stream(messages, streamText ? listener : null);
+            ChatResponse response = complete(messages, streamText ? listener : null, listener, cancelled);
             thinking.end(null);
             AiMessage aiMessage = response.aiMessage();
             messages.add(aiMessage);
@@ -387,9 +434,86 @@ public class SeatunnelConfigAgent {
         throw new IllegalStateException("The assistant called tools too many times without an answer");
     }
 
-    private ChatResponse stream(List<ChatMessage> messages,
-                                AgentEventListener listener) throws InterruptedException, ExecutionException, TimeoutException {
+    /**
+     * Calls the model, a reply cut by the token limit is continued: the continuations are appended to it
+     *
+     * @param textListener receives the text of the reply, null when it is not streamed to the user
+     * @param listener     receives the status
+     */
+    private ChatResponse complete(List<ChatMessage> messages, AgentEventListener textListener,
+                                  AgentEventListener listener, BooleanSupplier cancelled) throws Exception {
+        ChatResponse response = stream(messages, textListener, listener, cancelled);
+        AiMessage aiMessage = response.aiMessage();
+        if (!cutByTheTokenLimit(response)) {
+            return response;
+        }
+        StringBuilder text = new StringBuilder(aiMessage.text() == null ? "" : aiMessage.text());
+        int continuations = 0;
+        while (cutByTheTokenLimit(response) && continuations < MAX_CONTINUATIONS) {
+            continuations++;
+            log.info("The reply of the model was cut by the token limit ({}), continue it ({}/{})", maxTokens,
+                    continuations, MAX_CONTINUATIONS);
+            listener.onStatus(AgentEventListener.STATUS_CONTINUING, String.valueOf(continuations));
+            List<ChatMessage> continued = new ArrayList<>(messages);
+            continued.add(AiMessage.from(text.toString()));
+            continued.add(UserMessage.from(CONTINUE_PROMPT));
+            response = stream(continued, textListener, listener, cancelled);
+            aiMessage = response.aiMessage();
+            text.append(aiMessage.text() == null ? "" : aiMessage.text());
+        }
+        if (cutByTheTokenLimit(response)) {
+            log.warn("The reply of the model is still cut by the token limit after {} continuations",
+                    MAX_CONTINUATIONS);
+        }
+        AiMessage merged = aiMessage.hasToolExecutionRequests()
+                ? AiMessage.from(text.toString(), aiMessage.toolExecutionRequests())
+                : AiMessage.from(text.toString());
+        return ChatResponse.builder().aiMessage(merged).finishReason(response.finishReason())
+                .tokenUsage(response.tokenUsage()).build();
+    }
+
+    private static boolean cutByTheTokenLimit(ChatResponse response) {
+        return response.finishReason() == FinishReason.LENGTH && !response.aiMessage().hasToolExecutionRequests();
+    }
+
+    /**
+     * Calls the model, retried when it failed before any output
+     */
+    private ChatResponse stream(List<ChatMessage> messages, AgentEventListener textListener,
+                                AgentEventListener listener, BooleanSupplier cancelled) throws Exception {
+        for (int attempt = 0;; attempt++) {
+            AtomicBoolean output = new AtomicBoolean(false);
+            try {
+                return streamOnce(messages, textListener, output, cancelled);
+            } catch (CancelledException e) {
+                throw e;
+            } catch (Exception e) {
+                Throwable cause = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
+                if (output.get() || attempt >= retryBackoffMillis.length || !retryable(cause)
+                        || cancelled.getAsBoolean()) {
+                    if (cause instanceof Exception) {
+                        throw (Exception) cause;
+                    }
+                    throw e;
+                }
+                String reason = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
+                log.warn("The model call failed before any output, retry in {}ms: {}", retryBackoffMillis[attempt],
+                        reason);
+                listener.onStatus(AgentEventListener.STATUS_RETRYING, reason);
+                sleep(retryBackoffMillis[attempt], cancelled);
+            }
+        }
+    }
+
+    /**
+     * @param output set when the reply sent something to the user
+     */
+    private ChatResponse streamOnce(List<ChatMessage> messages, AgentEventListener textListener,
+                                    AtomicBoolean output, BooleanSupplier cancelled) throws Exception {
         CompletableFuture<ChatResponse> future = new CompletableFuture<>();
+        AtomicLong lastActivity = new AtomicLong(System.currentTimeMillis());
+        // the late parts of an abandoned call are not sent
+        AtomicBoolean abandoned = new AtomicBoolean(false);
         ChatRequest chatRequest = ChatRequest.builder()
                 .messages(messages)
                 .toolSpecifications(tools.specifications())
@@ -399,9 +523,24 @@ public class SeatunnelConfigAgent {
 
             @Override
             public void onPartialResponse(String partialResponse) {
-                if (listener != null) {
-                    listener.onDelta(partialResponse);
+                if (abandoned.get()) {
+                    return;
                 }
+                lastActivity.set(System.currentTimeMillis());
+                if (textListener != null) {
+                    output.set(true);
+                    textListener.onDelta(partialResponse);
+                }
+            }
+
+            @Override
+            public void onPartialToolCall(PartialToolCall partialToolCall) {
+                lastActivity.set(System.currentTimeMillis());
+            }
+
+            @Override
+            public void onPartialThinking(PartialThinking partialThinking) {
+                lastActivity.set(System.currentTimeMillis());
             }
 
             @Override
@@ -414,7 +553,68 @@ public class SeatunnelConfigAgent {
                 future.completeExceptionally(error);
             }
         });
-        return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        long start = System.currentTimeMillis();
+        long poll = Math.max(1, Math.min(1000, timeout.toMillis()));
+        while (true) {
+            try {
+                return future.get(poll, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException e) {
+                long now = System.currentTimeMillis();
+                if (cancelled.getAsBoolean()) {
+                    abandoned.set(true);
+                    throw new CancelledException();
+                }
+                if (now - lastActivity.get() > timeout.toMillis()) {
+                    abandoned.set(true);
+                    throw new TimeoutException("the model sent nothing for " + timeout.getSeconds() + "s");
+                }
+                if (now - start > maxCallDuration.toMillis()) {
+                    abandoned.set(true);
+                    throw new TimeoutException("the model call took more than " + maxCallDuration.toMinutes()
+                            + " minutes");
+                }
+            }
+        }
+    }
+
+    /**
+     * @return whether a model call that failed before any output may succeed when it is retried: the model is
+     *         throttled or unavailable, the connection failed, the model sent nothing in time
+     */
+    static boolean retryable(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
+            if (cause instanceof TimeoutException || cause instanceof java.io.IOException) {
+                return true;
+            }
+            if (cause instanceof software.amazon.awssdk.core.exception.SdkServiceException) {
+                int code = ((software.amazon.awssdk.core.exception.SdkServiceException) cause).statusCode();
+                if (code == 429 || code >= 500) {
+                    return true;
+                }
+            }
+            String name = cause.getClass().getSimpleName();
+            if (name.equals("ThrottlingException") || name.equals("ServiceUnavailableException")
+                    || name.equals("InternalServerException") || name.equals("ModelNotReadyException")
+                    || name.equals("RateLimitException") || name.equals("SdkClientException")) {
+                return true;
+            }
+            String message = String.valueOf(cause.getMessage()).toLowerCase(java.util.Locale.ROOT);
+            if (message.contains("too many requests") || message.contains("throttl")
+                    || message.contains("connection reset") || message.contains("service unavailable")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void sleep(long millis, BooleanSupplier cancelled) throws InterruptedException {
+        long until = System.currentTimeMillis() + millis;
+        while (System.currentTimeMillis() < until) {
+            if (cancelled.getAsBoolean()) {
+                throw new CancelledException();
+            }
+            Thread.sleep(Math.min(200L, Math.max(1L, until - System.currentTimeMillis())));
+        }
     }
 
     private String buildSystemPrompt(SeatunnelChatRequest request, CredentialRedactor redactor) {
@@ -487,11 +687,17 @@ public class SeatunnelConfigAgent {
      * Add the issues of the rules of the selected connections, e.g. the consumer group prefix of a Kafka cluster or
      * the columns of an existing target table.
      */
+    /**
+     * @param describedTables the existing tables the tools described, only for the check of the sink tables
+     */
     private static ValidationResult withConnectionRules(ValidationResult local, String config,
-                                                        List<ConnectionSelection> connections) {
+                                                        List<ConnectionSelection> connections,
+                                                        List<ConnectionSelection> describedTables) {
         List<ValidationIssue> issues = new ArrayList<>(ConnectionConfigChecker.check(config, connections));
-        // An existing target table decides the columns and their types
-        issues.addAll(SinkTableChecker.check(config, connections));
+        // An existing target table decides the columns and their types, the selected ones first
+        List<ConnectionSelection> tables = new ArrayList<>(connections);
+        tables.addAll(describedTables);
+        issues.addAll(SinkTableChecker.check(config, tables));
         if (issues.isEmpty()) {
             return local;
         }
@@ -620,7 +826,10 @@ public class SeatunnelConfigAgent {
         if (connections.isEmpty()) {
             return "No connection is selected, the user describes the source and the sink in the conversation.";
         }
-        return connections.stream().map(ConnectionSelection::toPrompt).collect(Collectors.joining("\n"));
+        String text = connections.stream().map(ConnectionSelection::toPrompt).collect(Collectors.joining("\n"));
+        // The schema of a Kafka / Http / WebSocket source from the columns of the existing target table
+        String schema = SinkSchemaHint.render(connections);
+        return schema.isEmpty() ? text : text + "\n" + schema;
     }
 
     private String buildUserMessage(SeatunnelChatRequest request, CredentialRedactor redactor) {

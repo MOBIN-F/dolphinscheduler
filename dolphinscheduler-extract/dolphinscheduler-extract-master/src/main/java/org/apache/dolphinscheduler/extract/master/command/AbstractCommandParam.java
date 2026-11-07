@@ -38,4 +38,10 @@ public abstract class AbstractCommandParam implements ICommandParam {
 
     protected String timeZone;
 
+    /**
+     * Whether the SeaTunnel tasks of this run restore their last savepoints, only for this run: every start, rerun
+     * and recovery of the failed tasks sets it again
+     */
+    protected boolean seatunnelRestore;
+
 }

@@ -130,6 +130,49 @@ export default {
     restored:
       'The job was restored or restarted at {start} (submitted at {create}), e.g. after a master switch',
     no_running_jobs: 'No running job',
+    operation: 'Operation',
+    savepoint_stop: 'Stop with Savepoint',
+    savepoint_stop_confirm:
+      'Stop the job {name} with a savepoint? Check "Restore from savepoint" when you run or rerun the DolphinScheduler task to restore it',
+    savepoint_triggered:
+      'The savepoint has been triggered, the job stops once the savepoint is done',
+    savepoint_stop_all: 'Stop All with Savepoint',
+    savepoint_stop_all_confirm:
+      'Every running job of the cluster will be stopped with a savepoint (e.g. before maintaining the cluster). Check "Restore from savepoint" when you run or rerun the DolphinScheduler tasks to restore them. Continue?',
+    savepoint_stop_all_result: 'Stop with Savepoint',
+    savepoint_stop_all_none: 'There is no running job in the cluster',
+    savepoint_stop_all_success:
+      'A savepoint has been triggered for all the {count} jobs',
+    savepoint_stop_all_partial:
+      'A savepoint has been triggered for {success} jobs, {failed} jobs failed:',
+    close: 'Close',
+    savepoint_stop_all_phrase: 'stop all with savepoint',
+    savepoint_stop_all_input_tip: 'Type {phrase} to confirm',
+    confirm: 'Confirm',
+    cancel: 'Cancel',
+    restore: 'Restore All',
+    restore_phrase: 'restore all from savepoint',
+    restore_batch: 'Last stop all with savepoint: {time}, by {operator}',
+    restore_tips:
+      'The checked workflow instances are recovered: only the stopped tasks run again, the SeaTunnel tasks restore their savepoints',
+    restore_no_batch: 'There is no stop all with savepoint',
+    restore_workflow_instance: 'Workflow Instance',
+    restore_project: 'Project',
+    restore_tasks: 'SeaTunnel Tasks',
+    restore_savepoint_time: 'Savepoint Time',
+    restore_status: 'Status',
+    restore_status_RESTORABLE: 'Restorable',
+    restore_status_SAVEPOINT_PENDING: 'Savepoint not done',
+    restore_status_NOT_DS_JOB: 'Not a DS job, restore by hand',
+    restore_status_USED: 'Restored',
+    restore_status_RUNNING: 'Task running',
+    restore_status_NOT_STOPPED: 'Instance not stopped',
+    restore_input_tip:
+      '{count} workflow instances checked, type {phrase} to confirm',
+    restore_result: 'Restore All',
+    restore_success: 'All the {count} workflow instances are restored',
+    restore_partial:
+      '{success} workflow instances are restored, {failed} failed:',
     not_configured_title: 'The SeaTunnel cluster is not configured',
     not_configured_desc:
       'Set ai.seatunnel.home (SeaTunnel on the api server) or ai.seatunnel.rest-urls (e.g. http://node01:8080,http://node02:8080) in application.yaml of the api server, then restart it',

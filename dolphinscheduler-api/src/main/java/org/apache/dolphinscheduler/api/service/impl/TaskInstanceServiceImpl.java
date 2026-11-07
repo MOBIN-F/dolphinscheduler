@@ -245,11 +245,22 @@ public class TaskInstanceServiceImpl extends BaseServiceImpl implements TaskInst
             putMsg(result, Status.TASK_INSTANCE_NOT_FOUND);
             return result;
         }
+        if (taskInstance.getState() != TaskExecutionStatus.RUNNING_EXECUTION
+                || StringUtils.isEmpty(taskInstance.getHost())) {
+            putMsg(result, Status.TASK_SAVEPOINT_FAILED, "the task instance is not running");
+            return result;
+        }
         final TaskInstanceTriggerSavepointResponse taskInstanceTriggerSavepointResponse = Clients
                 .withService(IStreamingTaskInstanceOperator.class)
                 .withHost(taskInstance.getHost())
                 .triggerSavepoint(new TaskInstanceTriggerSavepointRequest(taskInstanceId));
         log.info("StreamingTaskInstance trigger savepoint response: {}", taskInstanceTriggerSavepointResponse);
+        if (taskInstanceTriggerSavepointResponse == null || !taskInstanceTriggerSavepointResponse.isSuccess()) {
+            putMsg(result, Status.TASK_SAVEPOINT_FAILED, taskInstanceTriggerSavepointResponse == null
+                    ? "no response from the worker"
+                    : taskInstanceTriggerSavepointResponse.getMessage());
+            return result;
+        }
         putMsg(result, Status.SUCCESS);
         return result;
     }

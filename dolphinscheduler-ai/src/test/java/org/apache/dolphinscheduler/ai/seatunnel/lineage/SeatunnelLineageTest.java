@@ -76,6 +76,45 @@ public class SeatunnelLineageTest {
     }
 
     @Test
+    public void testKafkaTablesConfigs() {
+        ParsedJob job = SeatunnelLineageParser.parse("source {\n Kafka {\n"
+                + "  bootstrap.servers = \"pc-1.example.cloud:9093\"\n"
+                + "  consumer.group = \"data-ingestion\"\n"
+                + "  kafka.config = {\n    security.protocol = \"SASL_SSL\"\n    sasl.mechanism = \"PLAIN\"\n"
+                + "    sasl.jaas.config = \"org.apache.kafka.common.security.plain.PlainLoginModule required "
+                + "username=\\\"u\\\" password=\\\"${stconn.kafka_dms_crm.sasl_password}\\\";\"\n  }\n"
+                + "  plugin_output = \"withdraw_src\"\n"
+                + "  tables_configs = [\n"
+                + "   { topic = \"dms.crm.mo_vfsc_withdraw\", start_mode = \"earliest\", format = \"json\",\n"
+                + "     schema = { table = \"crm_moneta_vfsc\", fields { data { id = \"bigint\" } } } },\n"
+                + "   { topic = \"dms.crm.au_.*\", pattern = true, format = \"json\",\n"
+                + "     schema = { table = \"crm_au_asic\", fields { data { id = \"bigint\" } } } }\n"
+                + "  ]\n }\n}\nsink { Console { plugin_input = \"withdraw_src\" } }");
+        PluginEnd source = job.sources().get(0);
+        List<DeclaredObject> objects = source.objects();
+        Assertions.assertEquals(2, objects.size());
+        Assertions.assertEquals(LineageMode.LITERAL, objects.get(0).mode());
+        Assertions.assertEquals("dms.crm.mo_vfsc_withdraw", objects.get(0).table().table());
+        Assertions.assertEquals(LineageMode.REGEX, objects.get(1).mode());
+        Assertions.assertEquals("dms.crm.au_.*", objects.get(1).pathRegex());
+        Assertions.assertEquals("pc-1.example.cloud:9093", source.address());
+        Assertions.assertEquals("data-ingestion", source.options().get("consumer.group"));
+        Assertions.assertTrue(source.options().get("kafka.config.sasl.jaas.config")
+                .contains("${stconn.kafka_dms_crm.sasl_password}"));
+
+        // both lists
+        ParsedJob both = SeatunnelLineageParser.parse("source { Kafka { bootstrap.servers = \"k:9092\"\n"
+                + " tables_configs = [ { topic = \"a\" } ]\n table_list = [ { topic = \"b\" } ] } }\n"
+                + "sink { Console {} }");
+        Assertions.assertEquals(2, both.sources().get(0).objects().size());
+
+        // no topic at all
+        ParsedJob none = SeatunnelLineageParser.parse("source { Kafka { bootstrap.servers = \"k:9092\" } }\n"
+                + "sink { Console {} }");
+        Assertions.assertEquals(LineageMode.UNKNOWN, none.sources().get(0).objects().get(0).mode());
+    }
+
+    @Test
     public void testJdbcRegexExpandedToClickHouse() {
         String config = "source {\n  Jdbc {\n    url = \"jdbc:mysql://10.0.0.5:3306/shop\"\n"
                 + "    use_regex = true\n    table_path = \"shop.order_.*\"\n  }\n}\n"

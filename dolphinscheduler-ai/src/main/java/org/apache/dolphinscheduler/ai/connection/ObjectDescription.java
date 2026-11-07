@@ -65,6 +65,10 @@ public record ObjectDescription(String object, String format, List<DescribedFiel
         }
         for (DescribedField field : fields) {
             text.append("  - ").append(field.name()).append(": ").append(field.type());
+            String schemaType = "table".equals(format) ? SeatunnelTypes.of(field.type()) : null;
+            if (schemaType != null) {
+                text.append(" (schema type \"").append(schemaType).append("\")");
+            }
             if (field.primaryKey()) {
                 text.append(", primary key");
             }

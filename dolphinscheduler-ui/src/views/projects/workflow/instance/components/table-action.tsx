@@ -15,8 +15,15 @@
  * limitations under the License.
  */
 
-import { defineComponent, PropType, toRefs } from 'vue'
-import { NSpace, NTooltip, NButton, NIcon, NPopconfirm } from 'naive-ui'
+import { defineComponent, PropType, ref, toRefs } from 'vue'
+import {
+  NSpace,
+  NTooltip,
+  NButton,
+  NIcon,
+  NPopconfirm,
+  NCheckbox
+} from 'naive-ui'
 import {
   DeleteOutlined,
   FormOutlined,
@@ -28,9 +35,13 @@ import {
   PlayCircleOutlined
 } from '@vicons/antd'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import type { Router } from 'vue-router'
 import { IWorkflowInstance } from '@/service/modules/workflow-instances/types'
+import { queryWorkflowInstanceById } from '@/service/modules/workflow-instances'
+
+// whether the workflow instance has a SeaTunnel task, by its id
+const seatunnelInstances = new Map<number, boolean>()
 
 const props = {
   row: {
@@ -52,6 +63,30 @@ export default defineComponent({
   ],
   setup(props, ctx) {
     const router: Router = useRouter()
+    const route = useRoute()
+
+    // "restore from savepoint" of the rerun, shown when the workflow has a SeaTunnel task
+    const hasSeatunnelTask = ref(false)
+    const seatunnelRestore = ref(true)
+
+    const handleReRunShow = (show: boolean) => {
+      if (!show) return
+      seatunnelRestore.value = true
+      const id = props.row!.id
+      if (seatunnelInstances.has(id)) {
+        hasSeatunnelTask.value = !!seatunnelInstances.get(id)
+        return
+      }
+      hasSeatunnelTask.value = false
+      queryWorkflowInstanceById(id, Number(route.params.projectCode)).then(
+        (res: any) => {
+          const tasks = res?.dagData?.taskDefinitionList || []
+          const has = tasks.some((task: any) => task.taskType === 'SEATUNNEL')
+          seatunnelInstances.set(id, has)
+          hasSeatunnelTask.value = has
+        }
+      )
+    }
 
     const handleEdit = () => {
       router.push({
@@ -70,7 +105,7 @@ export default defineComponent({
     }
 
     const handleReRun = () => {
-      ctx.emit('reRun')
+      ctx.emit('reRun', hasSeatunnelTask.value && seatunnelRestore.value)
     }
 
     const handleReStore = () => {
@@ -92,6 +127,9 @@ export default defineComponent({
     return {
       handleEdit,
       handleReRun,
+      handleReRunShow,
+      hasSeatunnelTask,
+      seatunnelRestore,
       handleReStore,
       handleStop,
       handleSuspend,
@@ -136,9 +174,29 @@ export default defineComponent({
           {{
             default: () => t('project.workflow.rerun'),
             trigger: () => (
-              <NPopconfirm onPositiveClick={this.handleReRun}>
+              <NPopconfirm
+                onPositiveClick={this.handleReRun}
+                onUpdateShow={this.handleReRunShow}
+              >
                 {{
-                  default: () => t('project.workflow.rerun_confirm'),
+                  default: () => (
+                    <NSpace vertical size={4}>
+                      <span>{t('project.workflow.rerun_confirm')}</span>
+                      {this.hasSeatunnelTask && (
+                        <NCheckbox
+                          v-model:checked={this.seatunnelRestore}
+                          class='checkbox-rerun-seatunnel-restore'
+                        >
+                          {t('project.workflow.seatunnel_restore')}
+                        </NCheckbox>
+                      )}
+                      {this.hasSeatunnelTask && (
+                        <span style={{ fontSize: '12px', opacity: 0.65 }}>
+                          {t('project.workflow.seatunnel_restore_tips')}
+                        </span>
+                      )}
+                    </NSpace>
+                  ),
                   trigger: () => (
                     <NButton
                       tag='div'

@@ -622,7 +622,21 @@ public enum Status {
             "无法生成任务名称，请先编写或生成包含来源和目标的配置"),
     QUERY_SEATUNNEL_CLUSTER_ERROR(1405015, "Failed to query the SeaTunnel cluster", "查询 SeaTunnel 集群失败"),
     QUERY_KAFKA_LAG_ERROR(1405016, "Failed to query the lag of the Kafka consumer groups", "查询 Kafka 消费延迟失败"),
-    ;
+    TASK_SAVEPOINT_FAILED(1405017, "Failed to savepoint the task instance: {0}", "任务实例 savepoint 失败：{0}"),
+    SEATUNNEL_SAVEPOINT_ERROR(1405018, "Failed to stop the SeaTunnel job {0} with a savepoint: {1}",
+            "SeaTunnel 作业 {0} savepoint 停止失败：{1}"),
+    SEATUNNEL_SAVEPOINT_NOT_AUTHORIZED(1405019,
+            "Only the administrator can stop or restore the jobs of the SeaTunnel cluster",
+            "只有管理员可以停止或恢复 SeaTunnel 集群中的作业"),
+    AI_ASSISTANT_TURN_NOT_FOUND(1405022,
+            "The assistant request is not found, it expired or ran on another api server: send it again",
+            "找不到这次助手请求（已过期，或在另一个 api-server 上运行），请重新发送"),
+    SEATUNNEL_RESTORE_ERROR(1405020, "Failed to restore the SeaTunnel jobs from the savepoints",
+            "从 savepoint 恢复 SeaTunnel 作业失败"),
+    SEATUNNEL_SAVEPOINT_BATCH_TABLE_MISSING(1405021,
+            "Can not read the stops with a savepoint, run seatunnel_savepoint_batch_*.sql of the deployment package: {0}",
+            "无法读取全部 Savepoint 停止的记录，请先执行部署包中的 seatunnel_savepoint_batch_*.sql：{0}"),
+            ;
 
     @Getter
     private final int code;

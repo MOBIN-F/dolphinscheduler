@@ -129,6 +129,12 @@ public class KafkaLagServiceTest {
             return new KafkaConsumerLag.GroupLag(group, 100 - ordersCommitted, ordersCommitted + 50, 2, 2,
                     partitions, Collections.emptyList(), null);
         }
+        if ("data-ingestion".equals(group)) {
+            List<KafkaConsumerLag.PartitionLag> partitions = Arrays.asList(
+                    new KafkaConsumerLag.PartitionLag("withdraw_vfsc", 0, 30, 25L, 5L),
+                    new KafkaConsumerLag.PartitionLag("withdraw_asic", 0, 40, 38L, 2L));
+            return new KafkaConsumerLag.GroupLag(group, 7L, 63, 2, 2, partitions, Collections.emptyList(), null);
+        }
         if (KafkaLagServiceImpl.DEFAULT_GROUP.equals(group)) {
             List<KafkaConsumerLag.PartitionLag> partitions = Arrays.asList(
                     new KafkaConsumerLag.PartitionLag("logs-a", 0, 10, 4L, 6L),
@@ -208,6 +214,37 @@ public class KafkaLagServiceTest {
 
         // the largest lag first
         Assertions.assertEquals(1L, service.sampleNow(1_000_001L).get(0).getTaskCode());
+    }
+
+    @Test
+    public void testTheTopicsOfTablesConfigs() {
+        when(taskDefinitionMapper.queryDefinitionsByTaskType("SEATUNNEL")).thenReturn(Arrays.asList(
+                task(11, 1, "withdraw", "bootstrap.servers = \"kafka1:9092\"\n"
+                        + "    consumer.group = \"data-ingestion\"\n"
+                        + "    kafka.config = {\n      security.protocol = \"SASL_SSL\"\n"
+                        + "      sasl.mechanism = \"PLAIN\"\n"
+                        + "      sasl.jaas.config = \"org.apache.kafka.common.security.plain.PlainLoginModule required "
+                        + "username=\\\"etl\\\" password=\\\"${stconn.kafka_prod.sasl_password}\\\";\"\n    }\n"
+                        + "    tables_configs = [\n"
+                        + "      { topic = \"withdraw_vfsc\", start_mode = \"earliest\", format = \"json\",\n"
+                        + "        schema = { table = \"vfsc\", fields { data { id = \"bigint\" } } } },\n"
+                        + "      { topic = \"withdraw_asic\", start_mode = \"earliest\", format = \"json\",\n"
+                        + "        schema = { table = \"asic\", fields { data { id = \"bigint\" } } } }\n"
+                        + "    ]"),
+                task(12, 1, "no_topic", "bootstrap.servers = \"kafka1:9092\"\n    consumer.group = \"g12\"")));
+
+        Map<Long, KafkaLagVO> rows = byTask(service.sampleNow(1_000_000L));
+        KafkaLagVO withdraw = rows.get(11L);
+        Assertions.assertEquals(KafkaLagVO.OK, withdraw.getStatus(), withdraw.getMessage());
+        Assertions.assertEquals("withdraw_vfsc, withdraw_asic", withdraw.getTopics());
+        Assertions.assertEquals("kafka_prod", withdraw.getConnKey());
+        Assertions.assertEquals(7L, withdraw.getTotalLag());
+        Assertions.assertEquals(2, withdraw.getPartitionLags().size());
+
+        KafkaLagVO noTopic = rows.get(12L);
+        Assertions.assertEquals(KafkaLagVO.UNKNOWN, noTopic.getStatus());
+        Assertions.assertTrue(noTopic.getMessage().contains("has no topic"), noTopic.getMessage());
+        Assertions.assertFalse(noTopic.getMessage().contains("parameter"), noTopic.getMessage());
     }
 
     @Test

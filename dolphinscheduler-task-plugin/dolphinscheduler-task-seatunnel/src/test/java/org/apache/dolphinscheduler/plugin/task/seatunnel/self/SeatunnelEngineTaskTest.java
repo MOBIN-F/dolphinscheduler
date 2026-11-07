@@ -22,8 +22,13 @@ import static org.apache.dolphinscheduler.plugin.task.api.TaskConstants.EXIT_COD
 import static org.apache.dolphinscheduler.plugin.task.api.TaskConstants.EXIT_CODE_SUCCESS;
 
 import org.apache.dolphinscheduler.common.utils.JSONUtils;
+import org.apache.dolphinscheduler.plugin.task.api.TaskCallBack;
 import org.apache.dolphinscheduler.plugin.task.api.TaskException;
 import org.apache.dolphinscheduler.plugin.task.api.TaskExecutionContext;
+import org.apache.dolphinscheduler.plugin.task.api.enums.DataType;
+import org.apache.dolphinscheduler.plugin.task.api.enums.Direct;
+import org.apache.dolphinscheduler.plugin.task.api.model.ApplicationInfo;
+import org.apache.dolphinscheduler.plugin.task.api.model.Property;
 import org.apache.dolphinscheduler.plugin.task.seatunnel.DeployModeEnum;
 
 import org.apache.commons.io.FileUtils;
@@ -34,6 +39,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -42,6 +50,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
@@ -234,6 +243,188 @@ public class SeatunnelEngineTaskTest {
         Mockito.verify(jobClient).cancel(JOB_ID);
     }
 
+    @Test
+    public void testRestoreTheSavepointOfTheLastRun() throws Exception {
+        Map<String, Property> params = new HashMap<>();
+        params.put(SeatunnelEngineTask.RESTORE_JOB_ID_PARAM, property(SeatunnelEngineTask.RESTORE_JOB_ID_PARAM,
+                String.valueOf(JOB_ID)));
+        String options = String.join(" ", task(SCRIPT, DeployModeEnum.cluster, null, params, false).buildOptions());
+        Assertions.assertTrue(options.endsWith("-n 'kafka_orders_to_pg' -r " + JOB_ID), options);
+
+        options = String.join(" ", task(SCRIPT, DeployModeEnum.local, null, params, false).buildOptions());
+        Assertions.assertFalse(options.contains(" -r "), options);
+
+        options = String.join(" ", task(SCRIPT, DeployModeEnum.cluster, "-r 123", params, false).buildOptions());
+        Assertions.assertTrue(options.endsWith("-n 'kafka_orders_to_pg' -r 123"), options);
+
+        // not checked, or checked without a savepoint: as configured
+        Map<String, Property> notRestored = new HashMap<>();
+        notRestored.put(SeatunnelEngineTask.AVAILABLE_JOB_ID_PARAM,
+                property(SeatunnelEngineTask.AVAILABLE_JOB_ID_PARAM, String.valueOf(JOB_ID)));
+        notRestored.put(SeatunnelEngineTask.RESTORE_MISSING_PARAM,
+                property(SeatunnelEngineTask.RESTORE_MISSING_PARAM, "true"));
+        options = String.join(" ", task(SCRIPT, DeployModeEnum.cluster, null, notRestored, false).buildOptions());
+        Assertions.assertFalse(options.contains(" -r "), options);
+
+        Assertions.assertNull(SeatunnelEngineTask.restoreJobId(null));
+        Assertions.assertNull(SeatunnelEngineTask.restoreJobId(Collections.singletonMap(
+                SeatunnelEngineTask.RESTORE_JOB_ID_PARAM, property(SeatunnelEngineTask.RESTORE_JOB_ID_PARAM, ""))));
+    }
+
+    @Test
+    public void testARestoredJobUsesUpTheSavepoint() throws Exception {
+        Map<String, Property> params = Collections.singletonMap(SeatunnelEngineTask.RESTORE_JOB_ID_PARAM,
+                property(SeatunnelEngineTask.RESTORE_JOB_ID_PARAM, String.valueOf(JOB_ID)));
+        SeatunnelEngineTask task = task(SCRIPT, DeployModeEnum.cluster, null, params, false);
+        TaskCallBack callBack = callBack(task);
+        task.buildOptions();
+        Mockito.when(restClient.runningJobs()).thenReturn(Collections.emptyList());
+        task.beforeSubmit();
+        Assertions.assertTrue(reported(callBack).isEmpty());
+
+        // the cluster is not back yet: the client exits before it submitted the job, the savepoint is not used
+        Assertions.assertEquals(1, task.afterClientExit(1));
+        Assertions.assertTrue(reported(callBack).isEmpty());
+
+        // the restored job failed
+        writeSubmitLog();
+        Mockito.when(restClient.jobInfo(JOB_ID)).thenReturn(info("FAILED", 3));
+        Assertions.assertEquals(1, task.afterClientExit(1));
+        Assertions.assertEquals(SeatunnelEngineTask.JOB_APP_LINK + JOB_ID, last(reported(callBack)));
+    }
+
+    @Test
+    public void testAJobStoppedWithASavepointStopsTheTask() throws Exception {
+        SeatunnelEngineTask task = task(SCRIPT, DeployModeEnum.cluster, null);
+        TaskCallBack callBack = callBack(task);
+        writeSubmitLog("Job (" + JOB_ID + ") end with state SAVEPOINT_DONE");
+        Assertions.assertEquals(EXIT_CODE_KILL, task.afterClientExit(EXIT_CODE_SUCCESS));
+        Assertions.assertEquals(SeatunnelEngineTask.SAVEPOINT_APP_LINK + JOB_ID, last(reported(callBack)));
+
+        writeSubmitLog("Job (" + JOB_ID + ") end with state FINISHED");
+        Assertions.assertEquals(EXIT_CODE_SUCCESS, task.afterClientExit(EXIT_CODE_SUCCESS));
+        Assertions.assertEquals(SeatunnelEngineTask.JOB_APP_LINK + JOB_ID, last(reported(callBack)));
+        Mockito.verifyNoInteractions(jobClient);
+    }
+
+    @Test
+    public void testATrackedJobStoppedWithASavepoint() throws Exception {
+        SeatunnelEngineTask task = task(SCRIPT, DeployModeEnum.cluster, null);
+        TaskCallBack callBack = callBack(task);
+        writeSubmitLog();
+        Mockito.when(restClient.jobInfo(JOB_ID)).thenReturn(info("RUNNING", 1), info("DOING_SAVEPOINT", 2),
+                info(SeatunnelJobClient.SAVEPOINT_DONE, 2));
+        Assertions.assertEquals(EXIT_CODE_KILL, task.afterClientExit(1));
+        Assertions.assertEquals(SeatunnelEngineTask.SAVEPOINT_APP_LINK + JOB_ID, last(reported(callBack)));
+    }
+
+    @Test
+    public void testStopTheTaskWithASavepoint() throws Exception {
+        SeatunnelEngineTask task = task(SCRIPT, DeployModeEnum.cluster, null, Collections.emptyMap(), true);
+        TaskCallBack callBack = callBack(task);
+        writeSubmitLog();
+        Mockito.when(restClient.stopJobWithSavepoint(Mockito.eq(JOB_ID), Mockito.anyInt())).thenReturn(true);
+        Mockito.when(restClient.jobInfo(JOB_ID)).thenReturn(info("DOING_SAVEPOINT", 1),
+                info(SeatunnelJobClient.SAVEPOINT_DONE, 1));
+
+        task.cancelApplication();
+        Mockito.verify(restClient, Mockito.timeout(5000)).stopJobWithSavepoint(Mockito.eq(JOB_ID), Mockito.anyInt());
+        awaitSavepoint(task);
+        Mockito.verify(restClient, Mockito.never()).stopJob(JOB_ID);
+        Mockito.verify(jobClient, Mockito.never()).cancel(JOB_ID);
+
+        // the client exits by itself once the job stopped
+        writeSubmitLog("Job (" + JOB_ID + ") end with state SAVEPOINT_DONE");
+        Assertions.assertEquals(EXIT_CODE_KILL, task.afterClientExit(EXIT_CODE_SUCCESS));
+        Assertions.assertEquals(SeatunnelEngineTask.SAVEPOINT_APP_LINK + JOB_ID, last(reported(callBack)));
+    }
+
+    @Test
+    public void testCancelTheJobWhenTheSavepointOfAStopFails() throws Exception {
+        SeatunnelEngineTask task = task(SCRIPT, DeployModeEnum.cluster, null, Collections.emptyMap(), true);
+        writeSubmitLog();
+        Mockito.when(restClient.stopJobWithSavepoint(Mockito.eq(JOB_ID), Mockito.anyInt()))
+                .thenThrow(new IOException("HTTP 500"));
+        Mockito.when(jobClient.savepoint(Mockito.eq(JOB_ID), Mockito.anyLong())).thenReturn(false);
+        Mockito.when(restClient.jobInfo(JOB_ID)).thenReturn(info("RUNNING", 1));
+
+        task.cancelApplication();
+        Mockito.verify(restClient, Mockito.timeout(5000)).stopJob(JOB_ID);
+        Mockito.verify(jobClient).savepoint(Mockito.eq(JOB_ID), Mockito.anyLong());
+    }
+
+    @Test
+    public void testCancelTheJobWhenTheSavepointOfAStopTimesOut() throws Exception {
+        SeatunnelEngineTask task = task(SCRIPT, DeployModeEnum.cluster, null, Collections.emptyMap(), true);
+        writeSubmitLog();
+        Mockito.when(restClient.stopJobWithSavepoint(Mockito.eq(JOB_ID), Mockito.anyInt())).thenReturn(false);
+        Mockito.when(restClient.jobInfo(JOB_ID)).thenReturn(info("DOING_SAVEPOINT", 1));
+
+        task.cancelApplication();
+        Mockito.verify(restClient, Mockito.timeout(5000)).stopJob(JOB_ID);
+        Mockito.verify(jobClient, Mockito.never()).savepoint(Mockito.anyLong(), Mockito.anyLong());
+    }
+
+    @Test
+    public void testASavepointThatFailsKeepsTheJobRunning() throws Exception {
+        SeatunnelEngineTask task = task(SCRIPT, DeployModeEnum.cluster, null);
+        writeSubmitLog();
+        Mockito.when(restClient.stopJobWithSavepoint(Mockito.eq(JOB_ID), Mockito.anyInt())).thenReturn(false);
+        Mockito.when(restClient.jobInfo(JOB_ID)).thenReturn(info("RUNNING", 1));
+
+        task.savePoint();
+        Mockito.verify(restClient, Mockito.timeout(5000)).stopJobWithSavepoint(Mockito.eq(JOB_ID), Mockito.anyInt());
+        awaitSavepoint(task);
+        Mockito.verify(restClient, Mockito.never()).stopJob(JOB_ID);
+        Mockito.verify(jobClient, Mockito.never()).cancel(JOB_ID);
+    }
+
+    @Test
+    public void testSavePointNeedsASubmittedJobOfTheCluster() throws Exception {
+        Assertions.assertThrows(TaskException.class, task(SCRIPT, DeployModeEnum.cluster, null)::savePoint);
+        writeSubmitLog();
+        Assertions.assertThrows(TaskException.class, task(SCRIPT, DeployModeEnum.local, null)::savePoint);
+        Mockito.verify(restClient, Mockito.never()).stopJobWithSavepoint(Mockito.anyLong(), Mockito.anyInt());
+    }
+
+    @Test
+    public void testStopWithoutAJobSubmittedYet() throws Exception {
+        SeatunnelEngineTask task = task(SCRIPT, DeployModeEnum.cluster, null, Collections.emptyMap(), true);
+        task.cancelApplication();
+        Assertions.assertFalse(task.isSavepointing());
+        Mockito.verify(restClient, Mockito.never()).stopJobWithSavepoint(Mockito.anyLong(), Mockito.anyInt());
+    }
+
+    private static Property property(String name, String value) {
+        return new Property(name, Direct.IN, DataType.VARCHAR, value);
+    }
+
+    private static TaskCallBack callBack(SeatunnelEngineTask task) {
+        TaskCallBack callBack = Mockito.mock(TaskCallBack.class);
+        task.setCallBack(callBack);
+        return callBack;
+    }
+
+    private static List<String> reported(TaskCallBack callBack) {
+        ArgumentCaptor<ApplicationInfo> captor = ArgumentCaptor.forClass(ApplicationInfo.class);
+        Mockito.verify(callBack, Mockito.atLeast(0)).updateRemoteApplicationInfo(Mockito.anyInt(), captor.capture());
+        return captor.getAllValues().stream().map(ApplicationInfo::getAppIds)
+                .collect(java.util.stream.Collectors.toList());
+    }
+
+    private static String last(List<String> values) {
+        Assertions.assertFalse(values.isEmpty());
+        return values.get(values.size() - 1);
+    }
+
+    private static void awaitSavepoint(SeatunnelEngineTask task) throws InterruptedException {
+        long until = System.currentTimeMillis() + 5000;
+        while (task.isSavepointing() && System.currentTimeMillis() < until) {
+            Thread.sleep(10);
+        }
+        Assertions.assertFalse(task.isSavepointing());
+    }
+
     private static SeatunnelRestClient.JobInfo info(String status, long count) {
         return new SeatunnelRestClient.JobInfo(JOB_ID, status, "2026-10-24 10:00:00",
                 SeatunnelJobClient.isEnded(status) ? "2026-10-24 10:05:00" : null,
@@ -242,13 +433,31 @@ public class SeatunnelEngineTaskTest {
     }
 
     private void writeSubmitLog() throws Exception {
-        Files.write(dir.resolve("task.log"), ("[INFO] 2026-10-23 19:38:18.285 +0800 -  -> 2026-10-23 19:38:18,285 "
+        writeSubmitLog(null);
+    }
+
+    /**
+     * @param end what the client logs at the end of the job, null when it did not end
+     */
+    private void writeSubmitLog(String end) throws Exception {
+        String log = "[INFO] 2026-10-23 19:38:18.285 +0800 -  -> 2026-10-23 19:38:18,285 "
                 + "INFO  [o.a.s.e.c.j.ClientJobProxy    ] [main] - Submit job finished, job id: " + JOB_ID
-                + ", job name: kafka_orders_to_pg\n").getBytes(StandardCharsets.UTF_8));
+                + ", job name: kafka_orders_to_pg\n";
+        if (end != null) {
+            log += "[INFO] 2026-10-23 20:38:18.285 +0800 -  -> 2026-10-23 20:38:18,285 "
+                    + "INFO  [o.a.s.e.c.j.ClientJobProxy    ] [main] - " + end + "\n";
+        }
+        Files.write(dir.resolve("task.log"), log.getBytes(StandardCharsets.UTF_8));
     }
 
     private SeatunnelEngineTask task(String script, DeployModeEnum deployMode, String others) {
+        return task(script, deployMode, others, Collections.emptyMap(), false);
+    }
+
+    private SeatunnelEngineTask task(String script, DeployModeEnum deployMode, String others,
+                                     Map<String, Property> params, boolean stopWithSavepoint) {
         SeatunnelEngineParameters parameters = new SeatunnelEngineParameters(deployMode, others);
+        parameters.setStopWithSavepoint(stopWithSavepoint);
         parameters.setStartupScript("seatunnel.sh");
         parameters.setUseCustom(true);
         parameters.setRawScript(script);
@@ -258,7 +467,7 @@ public class SeatunnelEngineTaskTest {
         context.setTaskAppId("1_1");
         context.setTaskName("kafka_orders_to_pg");
         context.setLogPath(dir.resolve("task.log").toString());
-        context.setPrepareParamsMap(Collections.emptyMap());
+        context.setPrepareParamsMap(params);
         context.setTaskParams(JSONUtils.toJsonString(parameters));
 
         SeatunnelEngineTask task = new SeatunnelEngineTask(context);
@@ -266,6 +475,7 @@ public class SeatunnelEngineTaskTest {
         task.setJobClient(jobClient);
         task.setRestClient(restClient);
         task.getTracker().setIntervals(10, 10, 10, 50);
+        task.setSavepointIntervals(10, 100, 200);
         return task;
     }
 }

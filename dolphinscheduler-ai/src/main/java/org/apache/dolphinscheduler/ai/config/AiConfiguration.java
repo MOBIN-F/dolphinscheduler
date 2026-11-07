@@ -110,6 +110,7 @@ public class AiConfiguration {
                 properties.getHttpSample().isEnabled() ? httpSampleFetcher : null)
                         .withTuner(properties.getTuning().isEnabled()
                                 ? new SeatunnelTuner(properties.getTuning().getMaxParallelism())
-                                : null);
+                                : null)
+                        .withMaxCallDuration(properties.getLlm().getMaxCallDuration());
     }
 }

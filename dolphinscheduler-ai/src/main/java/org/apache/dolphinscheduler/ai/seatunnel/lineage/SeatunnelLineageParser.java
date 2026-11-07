@@ -173,7 +173,9 @@ public final class SeatunnelLineageParser {
 
     private static PluginEnd kafkaSource(Block block) {
         List<DeclaredObject> objects = new ArrayList<>();
-        List<Config> tables = block.configList("table_list");
+        // the topics of a multi-table source: tables_configs and table_list are both options of the Kafka source
+        List<Config> tables = new ArrayList<>(block.configList("tables_configs"));
+        tables.addAll(block.configList("table_list"));
         if (!tables.isEmpty()) {
             for (Config table : tables) {
                 Block entry = new Block(block.name, table, block.parameters);

@@ -51,6 +51,7 @@ export function useSeaTunnel({
     runMode: 'RUN',
     useCustom: true,
     deployMode: 'cluster',
+    stopWithSavepoint: false,
     master: 'YARN',
     masterUrl: '',
     resourceFiles: [],

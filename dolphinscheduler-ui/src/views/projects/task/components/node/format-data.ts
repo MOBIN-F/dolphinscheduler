@@ -240,6 +240,7 @@ export function formatParams(data: INodeData): {
     if (data.startupScript === 'seatunnel.sh') {
       taskParams.deployMode = data.deployMode
       taskParams.others = data.others
+      taskParams.stopWithSavepoint = !!data.stopWithSavepoint
     }
   }
 
@@ -707,6 +708,10 @@ export function formatModel(data: ITaskData) {
     params.numExecutors = data.taskParams.sparkParameters.numExecutors
     params.others = data.taskParams.sparkParameters.others
     params.sqlExecutionType = data.taskParams.sparkParameters.sqlExecutionType
+  }
+
+  if (data.taskType === 'SEATUNNEL') {
+    params.stopWithSavepoint = !!data.taskParams?.stopWithSavepoint
   }
 
   if (data.taskParams?.conditionResult?.successNode?.length) {

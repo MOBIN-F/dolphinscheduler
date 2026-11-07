@@ -55,6 +55,7 @@ public class RecoverSuspendedWorkflowInstanceExecutorDelegate
                 WorkflowInstanceRecoverSuspendTasksRequest.builder()
                         .workflowInstanceId(workflowInstance.getId())
                         .userId(workflowInstanceControlRequest.executeUser.getId())
+                        .seatunnelRestore(workflowInstanceControlRequest.seatunnelRestore)
                         .build();
 
         final WorkflowInstanceRecoverSuspendTasksResponse recoverSuspendTaskResponse = Clients
@@ -75,6 +76,8 @@ public class RecoverSuspendedWorkflowInstanceExecutorDelegate
 
         private User executeUser;
 
+        private boolean seatunnelRestore;
+
         public RecoverSuspendedWorkflowInstanceOperation(RecoverSuspendedWorkflowInstanceExecutorDelegate recoverSuspendedWorkflowInstanceExecutorDelegate) {
             this.recoverSuspendedWorkflowInstanceExecutorDelegate = recoverSuspendedWorkflowInstanceExecutorDelegate;
         }
@@ -86,6 +89,14 @@ public class RecoverSuspendedWorkflowInstanceExecutorDelegate
 
         public RecoverSuspendedWorkflowInstanceExecutorDelegate.RecoverSuspendedWorkflowInstanceOperation byUser(User executeUser) {
             this.executeUser = executeUser;
+            return this;
+        }
+
+        /**
+         * Whether the SeaTunnel tasks of the recovery restore their last savepoints
+         */
+        public RecoverSuspendedWorkflowInstanceExecutorDelegate.RecoverSuspendedWorkflowInstanceOperation seatunnelRestore(boolean seatunnelRestore) {
+            this.seatunnelRestore = seatunnelRestore;
             return this;
         }
 

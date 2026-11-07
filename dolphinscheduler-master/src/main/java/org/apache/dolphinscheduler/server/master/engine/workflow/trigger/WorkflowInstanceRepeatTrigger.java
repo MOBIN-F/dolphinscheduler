@@ -18,8 +18,10 @@
 package org.apache.dolphinscheduler.server.master.engine.workflow.trigger;
 
 import org.apache.dolphinscheduler.common.enums.CommandType;
+import org.apache.dolphinscheduler.common.utils.JSONUtils;
 import org.apache.dolphinscheduler.dao.entity.Command;
 import org.apache.dolphinscheduler.dao.entity.WorkflowInstance;
+import org.apache.dolphinscheduler.extract.master.command.ReRunWorkflowCommandParam;
 import org.apache.dolphinscheduler.extract.master.transportor.workflow.WorkflowInstanceRepeatRunningRequest;
 import org.apache.dolphinscheduler.extract.master.transportor.workflow.WorkflowInstanceRepeatRunningResponse;
 
@@ -46,6 +48,10 @@ public class WorkflowInstanceRepeatTrigger
                 .workflowDefinitionCode(workflowInstance.getWorkflowDefinitionCode())
                 .workflowDefinitionVersion(workflowInstance.getWorkflowDefinitionVersion())
                 .executorId(repeatRunningRequest.getUserId())
+                .commandParam(JSONUtils.toJsonString(ReRunWorkflowCommandParam.builder()
+                        .workflowInstanceId(workflowInstance.getId())
+                        .seatunnelRestore(repeatRunningRequest.isSeatunnelRestore())
+                        .build()))
                 .startTime(new Date())
                 .updateTime(new Date())
                 .build();

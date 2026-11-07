@@ -299,7 +299,8 @@ public class KafkaLagServiceImpl extends BaseServiceImpl implements KafkaLagServ
         List<String> names = new ArrayList<>();
         List<String> patterns = new ArrayList<>();
         List<String> shown = new ArrayList<>();
-        boolean unknownTopic = false;
+        boolean parameterTopic = false;
+        boolean missingTopic = false;
         for (DeclaredObject object : end.objects()) {
             if (object.mode() == LineageMode.LITERAL && object.table() != null) {
                 names.add(object.table().table());
@@ -307,8 +308,11 @@ public class KafkaLagServiceImpl extends BaseServiceImpl implements KafkaLagServ
             } else if (object.mode() == LineageMode.REGEX && object.pathRegex() != null) {
                 patterns.add(object.pathRegex());
                 shown.add(object.pathRegex() + " (pattern)");
+            } else if (object.mode() == LineageMode.PARAM) {
+                parameterTopic = true;
+                shown.add(object.rule());
             } else {
-                unknownTopic = true;
+                missingTopic = true;
                 shown.add(object.rule());
             }
         }
@@ -320,8 +324,13 @@ public class KafkaLagServiceImpl extends BaseServiceImpl implements KafkaLagServ
             source.problem = "the consumer.group is a parameter of the task, it is known when the task runs";
             return source;
         }
-        if (unknownTopic || (names.isEmpty() && patterns.isEmpty())) {
+        if (parameterTopic) {
             source.problem = "the topic is a parameter of the task, it is known when the task runs";
+            return source;
+        }
+        if (missingTopic || (names.isEmpty() && patterns.isEmpty())) {
+            source.problem = "the Kafka source has no topic: set topic, or topic in each item of tables_configs or "
+                    + "table_list";
             return source;
         }
         if ("false".equalsIgnoreCase(options.getOrDefault("commit_on_checkpoint", "true").trim())

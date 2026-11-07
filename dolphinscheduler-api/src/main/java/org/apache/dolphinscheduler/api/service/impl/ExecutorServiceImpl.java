@@ -226,6 +226,12 @@ public class ExecutorServiceImpl extends BaseServiceImpl implements ExecutorServ
 
     @Override
     public void controlWorkflowInstance(User loginUser, Integer workflowInstanceId, ExecuteType executeType) {
+        controlWorkflowInstance(loginUser, workflowInstanceId, executeType, false);
+    }
+
+    @Override
+    public void controlWorkflowInstance(User loginUser, Integer workflowInstanceId, ExecuteType executeType,
+                                        boolean seatunnelRestore) {
         checkNotNull(workflowInstanceId, "workflowInstanceId cannot be null");
         checkNotNull(executeType, "executeType cannot be null");
 
@@ -245,6 +251,7 @@ public class ExecutorServiceImpl extends BaseServiceImpl implements ExecutorServ
                         .repeatRunningWorkflowInstance()
                         .onWorkflowInstance(workflowInstance)
                         .byUser(loginUser)
+                        .seatunnelRestore(seatunnelRestore)
                         .execute();
                 return;
             case START_FAILURE_TASK_PROCESS:
@@ -257,6 +264,7 @@ public class ExecutorServiceImpl extends BaseServiceImpl implements ExecutorServ
                 executorClient.recoverSuspendedWorkflowInstanceOperation()
                         .onWorkflowInstance(workflowInstance)
                         .byUser(loginUser)
+                        .seatunnelRestore(seatunnelRestore)
                         .execute();
                 return;
             case PAUSE:

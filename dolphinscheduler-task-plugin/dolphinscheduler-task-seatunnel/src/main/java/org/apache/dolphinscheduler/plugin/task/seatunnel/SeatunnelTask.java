@@ -28,6 +28,7 @@ import org.apache.dolphinscheduler.plugin.task.api.TaskConstants;
 import org.apache.dolphinscheduler.plugin.task.api.TaskException;
 import org.apache.dolphinscheduler.plugin.task.api.TaskExecutionContext;
 import org.apache.dolphinscheduler.plugin.task.api.enums.Direct;
+import org.apache.dolphinscheduler.plugin.task.api.model.ApplicationInfo;
 import org.apache.dolphinscheduler.plugin.task.api.model.Property;
 import org.apache.dolphinscheduler.plugin.task.api.model.TaskResponse;
 import org.apache.dolphinscheduler.plugin.task.api.parameters.AbstractParameters;
@@ -66,6 +67,11 @@ public class SeatunnelTask extends AbstractRemoteTask {
      */
     protected static final String ENV_REST_URLS = "SEATUNNEL_REST_URLS";
 
+    /**
+     * How long a savepoint of the job may take before the stop of the task falls back to a cancel
+     */
+    protected static final String ENV_SAVEPOINT_TIMEOUT_MINUTES = "SEATUNNEL_SAVEPOINT_TIMEOUT_MINUTES";
+
     private static final String ENV_LOG_MAX_KB = "SEATUNNEL_TASK_LOG_MAX_KB";
 
     private static final String ENV_LOG_HEAD_KB = "SEATUNNEL_TASK_LOG_HEAD_KB";
@@ -84,6 +90,13 @@ public class SeatunnelTask extends AbstractRemoteTask {
     protected String configContent;
 
     private Map<String, String> environment;
+
+    private TaskCallBack taskCallBack;
+
+    /**
+     * Whether the client of the job runs
+     */
+    private volatile boolean clientRunning;
 
     public SeatunnelTask(TaskExecutionContext taskExecutionContext) {
         super(taskExecutionContext);
@@ -108,6 +121,7 @@ public class SeatunnelTask extends AbstractRemoteTask {
     @Override
     public void handle(TaskCallBack taskCallBack) throws TaskException {
         SeatunnelLogCompactor logCompactor = null;
+        this.taskCallBack = taskCallBack;
         try {
             // construct process
             String command = buildCommand();
@@ -116,7 +130,13 @@ public class SeatunnelTask extends AbstractRemoteTask {
             IShellInterceptorBuilder<?, ?> shellActuatorBuilder = ShellInterceptorBuilderFactory.newBuilder()
                     .appendScript(command);
 
-            TaskResponse commandExecuteResult = shellCommandExecutor.run(shellActuatorBuilder, taskCallBack);
+            clientRunning = true;
+            TaskResponse commandExecuteResult;
+            try {
+                commandExecuteResult = shellCommandExecutor.run(shellActuatorBuilder, taskCallBack);
+            } finally {
+                clientRunning = false;
+            }
             setExitStatusCode(afterClientExit(commandExecuteResult.getExitStatusCode()));
             setAppIds(String.join(TaskConstants.COMMA, getApplicationIds()));
             setProcessId(commandExecuteResult.getProcessId());
@@ -159,9 +179,32 @@ public class SeatunnelTask extends AbstractRemoteTask {
     protected Map<String, String> environment() {
         if (environment == null) {
             environment = SeatunnelEnvironment.variables(taskRequest, ENV_SEATUNNEL_HOME, ENV_REST_URLS,
-                    ENV_LOG_MAX_KB, ENV_LOG_HEAD_KB, ENV_LOG_TAIL_KB);
+                    ENV_LOG_MAX_KB, ENV_LOG_HEAD_KB, ENV_LOG_TAIL_KB, ENV_SAVEPOINT_TIMEOUT_MINUTES);
         }
         return environment;
+    }
+
+    /**
+     * Tells master about the job of the cluster, saved as the app link of the task instance
+     */
+    protected void reportRuntimeContext(String runtimeContext) {
+        if (taskCallBack == null || runtimeContext == null) {
+            return;
+        }
+        try {
+            taskCallBack.updateRemoteApplicationInfo(taskRequest.getTaskInstanceId(),
+                    new ApplicationInfo(runtimeContext));
+        } catch (Exception e) {
+            log.warn("Report {} to master failed: {}", runtimeContext, e.getMessage());
+        }
+    }
+
+    protected void setTaskCallBack(TaskCallBack taskCallBack) {
+        this.taskCallBack = taskCallBack;
+    }
+
+    protected boolean isClientRunning() {
+        return clientRunning;
     }
 
     /**
@@ -191,10 +234,15 @@ public class SeatunnelTask extends AbstractRemoteTask {
     @Override
     public void cancelApplication() throws TaskException {
         // cancel process
+        // the app ids of a SeaTunnel task are not ids of YARN applications, the executor would kill them on YARN
+        String appIds = taskRequest.getAppIds();
+        taskRequest.setAppIds(null);
         try {
             shellCommandExecutor.cancelApplication();
         } catch (Exception e) {
             throw new TaskException("cancel application error", e);
+        } finally {
+            taskRequest.setAppIds(appIds);
         }
     }
 

@@ -237,6 +237,31 @@ public class WorkflowInstanceExecuteFunctionControllerTest extends AbstractContr
     }
 
     @Test
+    public void testRerunRestoresTheSeatunnelSavepoints() throws Exception {
+        final int workflowInstanceId = 41;
+        final MultiValueMap<String, String> paramsMap = new LinkedMultiValueMap<>();
+        paramsMap.add("workflowInstanceId", Integer.toString(workflowInstanceId));
+        paramsMap.add("executeType", String.valueOf(ExecuteType.REPEAT_RUNNING));
+        paramsMap.add("seatunnelRestore", "true");
+
+        mockMvc.perform(post("/projects/{projectCode}/executors/execute", 1113L)
+                .header("sessionId", sessionId)
+                .params(paramsMap))
+                .andExpect(status().isOk());
+        Mockito.verify(executorService).controlWorkflowInstance(any(User.class), eq(workflowInstanceId),
+                eq(ExecuteType.REPEAT_RUNNING), eq(true));
+
+        // not given: false
+        paramsMap.remove("seatunnelRestore");
+        mockMvc.perform(post("/projects/{projectCode}/executors/execute", 1113L)
+                .header("sessionId", sessionId)
+                .params(paramsMap))
+                .andExpect(status().isOk());
+        Mockito.verify(executorService).controlWorkflowInstance(any(User.class), eq(workflowInstanceId),
+                eq(ExecuteType.REPEAT_RUNNING), eq(false));
+    }
+
+    @Test
     public void testExecuteWithSuccessStatus() throws Exception {
         // Given
         final ExecuteType executeType = ExecuteType.NONE;

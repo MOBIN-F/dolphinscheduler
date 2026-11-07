@@ -57,6 +57,8 @@ import { useAsyncState } from '@vueuse/core'
 import utils from '@/utils'
 import { executeTask } from '@/service/modules/executors'
 import DependenciesModal from '@/views/projects/components/dependencies/dependencies-modal'
+import { savePoint } from '@/service/modules/task-instances'
+import { NModal } from 'naive-ui'
 
 const props = {
   // If this prop is passed, it means from definition detail
@@ -138,6 +140,21 @@ export default defineComponent({
     const executeTaskDisplay = computed(() => {
       return route.name === 'workflow-instance-detail'
     })
+
+    // stop a running SeaTunnel task with a savepoint, only in a workflow instance
+    const savepointDisplay = computed(
+      () => route.name === 'workflow-instance-detail'
+    )
+    const savepointTaskId = ref<number>()
+    const savepointConfirm = () => {
+      const taskInstanceId = savepointTaskId.value
+      savepointTaskId.value = undefined
+      if (taskInstanceId === undefined) return
+      savePoint(props.projectCode, taskInstanceId).then(() => {
+        window.$message.success(t('project.node.savepoint_triggered'))
+        refreshTaskStatus()
+      })
+    }
 
     // other button in the dag node menu
     const menuDisplay = computed(() => {
@@ -416,7 +433,25 @@ export default defineComponent({
           onRemoveTasks={removeTasks}
           onViewLog={handleViewLog}
           onExecuteTask={handleExecuteTask}
+          savepointDisplay={savepointDisplay.value}
+          onSavepoint={(taskInstanceId: number) =>
+            (savepointTaskId.value = taskInstanceId)
+          }
           v-model:dependenciesData={dependenciesData}
+        />
+        <NModal
+          show={savepointTaskId.value !== undefined}
+          preset='dialog'
+          type='warning'
+          title={t('project.node.savepoint_stop')}
+          content={t('project.node.savepoint_stop_confirm')}
+          positiveText={t('project.node.confirm')}
+          negativeText={t('project.node.cancel')}
+          onPositiveClick={savepointConfirm}
+          onNegativeClick={() => (savepointTaskId.value = undefined)}
+          onUpdateShow={(show: boolean) => {
+            if (!show) savepointTaskId.value = undefined
+          }}
         />
         <DependenciesModal
           v-model:show={dependenciesData.showRef}

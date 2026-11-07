@@ -96,6 +96,29 @@ public interface TaskInstanceDao extends IDao<TaskInstance> {
                                                                            Set<Long> taskCodes);
 
     /**
+     * @param appLinkPrefix the start of the app link, e.g. {@code seatunnel-savepoint:}
+     * @param beforeId      the last task instance created before it, null for the last one
+     * @return the id, task code, type, state, app link, start and end time of the last task instance of the task in
+     * any workflow instance whose app link starts with the prefix, null when there is none
+     */
+    TaskInstance queryLastTaskInstanceByAppLinkPrefix(long taskCode, String appLinkPrefix, Integer beforeId);
+
+    /**
+     * @return the ids of the running task instances of the type, e.g. SEATUNNEL
+     */
+    List<Integer> queryRunningTaskInstanceIds(String taskType);
+
+    /**
+     * @return whether a task instance of the task created after the task instance afterId is not finished
+     */
+    boolean existsActiveTaskInstanceAfter(long taskCode, int afterId);
+
+    /**
+     * @return whether a task instance of the task created after the task instance afterId has the app link
+     */
+    boolean existsTaskInstanceByAppLinkAfter(long taskCode, String appLink, int afterId);
+
+    /**
      * find last task instance corresponding to taskCode in the date interval
      *
      * @param workflowInstanceId Task's parent workflow instance id

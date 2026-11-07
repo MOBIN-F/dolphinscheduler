@@ -22,31 +22,50 @@ import org.apache.dolphinscheduler.alert.api.AlertResult;
 import org.apache.dolphinscheduler.alert.config.AlertConfig;
 import org.apache.dolphinscheduler.alert.plugin.AlertPluginManager;
 import org.apache.dolphinscheduler.common.enums.AlertStatus;
+import org.apache.dolphinscheduler.common.enums.AlertType;
+import org.apache.dolphinscheduler.common.utils.DateUtils;
+import org.apache.dolphinscheduler.common.utils.JSONUtils;
 import org.apache.dolphinscheduler.dao.AlertDao;
 import org.apache.dolphinscheduler.dao.entity.Alert;
 import org.apache.dolphinscheduler.dao.entity.AlertPluginInstance;
+import org.apache.dolphinscheduler.dao.entity.TaskInstance;
+import org.apache.dolphinscheduler.dao.repository.TaskInstanceDao;
 import org.apache.dolphinscheduler.extract.alert.request.AlertSendResponse;
 
 import org.apache.commons.collections4.CollectionUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import lombok.extern.slf4j.Slf4j;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
+
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 @Slf4j
 @Component
 public class AlertSender extends AbstractEventSender<Alert> {
 
+    /**
+     * The failed tasks added to the alert of a workflow instance, e.g. listed by the card of Feishu
+     */
+    static final int MAX_FAILED_TASKS = 5;
+
     private final AlertDao alertDao;
+
+    private final ObjectProvider<TaskInstanceDao> taskInstanceDao;
 
     public AlertSender(AlertDao alertDao,
                        AlertPluginManager alertPluginManager,
-                       AlertConfig alertConfig) {
+                       AlertConfig alertConfig,
+                       ObjectProvider<TaskInstanceDao> taskInstanceDao) {
         super(alertPluginManager, alertConfig.getWaitTimeout());
         this.alertDao = alertDao;
+        this.taskInstanceDao = taskInstanceDao;
     }
 
     /**
@@ -102,7 +121,7 @@ public class AlertSender extends AbstractEventSender<Alert> {
     public AlertData getAlertData(Alert event) {
         return AlertData.builder()
                 .id(event.getId())
-                .content(event.getContent())
+                .content(withFailedTasks(event))
                 .log(event.getLog())
                 .title(event.getTitle())
                 .alertType(event.getAlertType().getCode())
@@ -127,5 +146,50 @@ public class AlertSender extends AbstractEventSender<Alert> {
     @Override
     public void onSuccess(Alert event, String log) {
         alertDao.updateAlert(AlertStatus.EXECUTION_SUCCESS, log, event.getId());
+    }
+
+    /**
+     * @return the content of the alert, with the failed tasks of the workflow instance of a workflow alert; the stored
+     *         alert is not changed
+     */
+    String withFailedTasks(Alert event) {
+        String content = event.getContent();
+        if (event.getAlertType() != AlertType.WORKFLOW_INSTANCE_FAILURE || content == null) {
+            return content;
+        }
+        try {
+            ArrayNode items = JSONUtils.parseObject(content, ArrayNode.class);
+            if (items == null || items.size() == 0 || !(items.get(0) instanceof ObjectNode)
+                    || !items.get(0).hasNonNull("workflowInstanceId")) {
+                return content;
+            }
+            TaskInstanceDao dao = taskInstanceDao.getIfAvailable();
+            if (dao == null) {
+                return content;
+            }
+            ObjectNode item = (ObjectNode) items.get(0);
+            List<TaskInstance> failed =
+                    dao.queryValidTaskListByWorkflowInstanceId(item.get("workflowInstanceId").asInt())
+                            .stream()
+                            .filter(task -> task.getState() != null
+                                    && (task.getState().isFailure() || task.getState().isKill()))
+                            .limit(MAX_FAILED_TASKS)
+                            .collect(Collectors.toList());
+            ArrayNode tasks = item.putArray("failedTasks");
+            for (TaskInstance task : failed) {
+                ObjectNode node = tasks.addObject();
+                node.put("taskInstanceId", task.getId());
+                node.put("taskName", task.getName());
+                node.put("taskType", task.getTaskType());
+                node.put("state", task.getState().name());
+                if (task.getEndTime() != null) {
+                    node.put("endTime", DateUtils.dateToString(task.getEndTime()));
+                }
+            }
+            return JSONUtils.toJsonString(items);
+        } catch (Exception e) {
+            log.warn("Add the failed tasks to the alert {} failed", event.getId(), e);
+            return content;
+        }
     }
 }

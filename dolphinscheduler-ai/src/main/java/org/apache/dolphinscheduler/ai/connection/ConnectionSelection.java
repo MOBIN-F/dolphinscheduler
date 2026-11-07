@@ -172,14 +172,17 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
         return "The target table exists: its structure below is the contract of the job, the source adapts to it.\n"
                 + "- Write only its columns, with the exact column names (same case); the source fields without a "
                 + "column are not written, list them in the explanation.\n"
-                + "- The types follow the columns: the `schema` of a Kafka / Http / WebSocket source is written "
-                + "with the column types (INT -> int, BIGINT -> bigint, DECIMAL(p,s) -> \"decimal(p, s)\", "
-                + "DATETIME / TIMESTAMP -> timestamp, DATE -> date, TINYINT(1) / BIT / BOOLEAN -> boolean, VARCHAR / "
-                + "TEXT -> string), and the names are the column names unless a field of the messages has another "
-                + "name: then rename it with a `Sql` or `FieldMapper` transform. Convert the other types with CAST "
-                + "in a `Sql` transform.\n"
+                + "- The types follow the columns: the `schema` of a Kafka / Http / WebSocket source uses the "
+                + "\"schema type\" given for each column below (never the type guessed from the messages, e.g. a "
+                + "BIGINT column is \"bigint\" even when the sampled values are small, a DECIMAL column is "
+                + "\"decimal(p, s)\" even when the values look like doubles), and the names are the column names "
+                + "unless a field of the messages has another name: then rename it with a `Sql` or `FieldMapper` "
+                + "transform. Convert the values which can not be parsed with the column type (e.g. epoch numbers "
+                + "into a DATETIME column) with a `Sql` transform.\n"
                 + "- A column which is not null and has no default must get a value; if no source field can give it, "
                 + "say so in the explanation, never invent a value.\n"
+                + "- Several source tables (tables_configs / table_list) merged into it: each of them is mapped to its "
+                + "columns.\n"
                 + "- Keep the table and its data: never schema_save_mode = \"RECREATE_SCHEMA\" or data_save_mode = "
                 + "\"DROP_DATA\".\n";
     }
@@ -518,7 +521,9 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
 
     /**
      * The url of the Databricks JDBC driver with the authentication, the secret is a reference. As a sink, the
-     * catalog is the database and the table is schema.table.
+     * catalog is the database and the table is schema.table. As a source, a query with the three-part name: the
+     * generic JDBC dialect of SeaTunnel 2.3.13 drops the schema of a table_path (catalog.schema.table is read as
+     * catalog.table).
      */
     private List<String> databricksOptions() {
         List<String> lines = new ArrayList<>();
@@ -533,14 +538,29 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
             }
             lines.add("generate_sink_sql = true");
         } else if (objects.size() == 1) {
-            String table = objects.get(0);
-            lines.add("table_path = " + quote(connection.param("catalog").trim() + "."
-                    + (table.contains(".") ? table : connection.param("schema").trim() + "." + table)));
+            lines.add("query = " + quote("SELECT * FROM " + databricksTable(objects.get(0))));
         }
         return lines;
     }
 
+    /**
+     * @param table schema.table of the picker, or a table of the default schema
+     * @return catalog.schema.table
+     */
+    private String databricksTable(String table) {
+        return connection.param("catalog").trim() + "."
+                + (table.contains(".") ? table : connection.param("schema").trim() + "." + table);
+    }
+
     private String databricksRules() {
+        if (role == Role.SOURCE) {
+            return "Databricks is read with the generic JDBC dialect, which drops the schema of a table_path "
+                    + "(catalog.schema.table is read as catalog.table and the table is not found): read with "
+                    + "`query` and the three-part name"
+                    + (objects.size() == 1 ? " `" + databricksTable(objects.get(0)) + "`" : "")
+                    + ", never with table_path; select only the fields the user needs. Keep the url exactly as given, "
+                    + "the secret is injected when the task runs.\n";
+        }
         return "Databricks is written with the generic JDBC dialect: the target table must exist, never use "
                 + "schema_save_mode or data_save_mode; when the user needs a new table, give the CREATE TABLE ... "
                 + "USING DELTA statement (STRING, BIGINT, INT, DOUBLE, DECIMAL(p,s), BOOLEAN, DATE, TIMESTAMP) to "

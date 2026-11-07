@@ -91,7 +91,20 @@ public final class FeiShuAlertChannelFactory implements AlertChannelFactory {
                 .setType("password")
                 .build();
 
-        return Arrays.asList(webHookParam, isEnableProxy, proxyParam, portParam, userParam, passwordParam);
+        InputParam uiUrlParam = InputParam.newBuilder(FeiShuParamsConstants.NAME_UI_URL, FeiShuParamsConstants.UI_URL)
+                .setPlaceholder("https://ds.example.com/dolphinscheduler/ui")
+                .addValidate(Validate.newBuilder().setRequired(false).build())
+                .build();
+        RadioParam formatParam = RadioParam
+                .newBuilder(FeiShuParamsConstants.NAME_MESSAGE_FORMAT, FeiShuParamsConstants.MESSAGE_FORMAT)
+                .addParamsOptions(new ParamsOptions("card", FeiShuParamsConstants.FORMAT_CARD, false))
+                .addParamsOptions(new ParamsOptions("text", FeiShuParamsConstants.FORMAT_TEXT, false))
+                .setValue(FeiShuParamsConstants.FORMAT_CARD)
+                .addValidate(Validate.newBuilder().setRequired(false).build())
+                .build();
+
+        return Arrays.asList(webHookParam, isEnableProxy, proxyParam, portParam, userParam, passwordParam,
+                uiUrlParam, formatParam);
 
     }
 

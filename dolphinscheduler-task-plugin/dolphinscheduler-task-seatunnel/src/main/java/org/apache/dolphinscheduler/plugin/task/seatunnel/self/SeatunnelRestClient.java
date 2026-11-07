@@ -27,6 +27,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.Reader;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -187,16 +188,47 @@ public class SeatunnelRestClient {
     }
 
     /**
+     * Stops the job with a savepoint, the cluster answers when the savepoint is done
+     *
+     * @param timeoutMillis how long to wait for the answer
+     * @return false when the cluster took the request but did not answer in time, the savepoint may go on
+     * @throws IOException when no node took the request or the cluster refused it
+     */
+    public boolean stopJobWithSavepoint(long jobId, int timeoutMillis) throws IOException {
+        try {
+            request("POST", "/stop-job", "{\"jobId\":" + jobId + ",\"isStopWithSavePoint\":true}",
+                    timeoutMillis, true);
+            return true;
+        } catch (SocketTimeoutException e) {
+            return false;
+        }
+    }
+
+    /**
      * Sends the request to the nodes one after the other until one answers
      */
     private String request(String method, String path, String body) throws IOException {
+        return request(method, path, body, TIMEOUT_MILLIS, false);
+    }
+
+    /**
+     * @param once a node that took the request but did not answer in time ends it with a
+     *             {@link SocketTimeoutException}: the request is not sent to the next node
+     */
+    private String request(String method, String path, String body, int readTimeoutMillis,
+                           boolean once) throws IOException {
         if (baseUrls.isEmpty()) {
             throw new IOException("no REST address of the SeaTunnel cluster");
         }
         List<String> failures = new ArrayList<>();
         for (String baseUrl : baseUrls) {
             try {
-                return send(baseUrl + path, method, body);
+                return send(baseUrl + path, method, body, readTimeoutMillis);
+            } catch (SocketTimeoutException e) {
+                if (once && e.getMessage() != null && e.getMessage().toLowerCase().contains("read")) {
+                    throw e;
+                }
+                failures.add(baseUrl + " " + e.getClass().getSimpleName() + ": " + e.getMessage());
             } catch (IOException e) {
                 failures.add(baseUrl + " " + e.getClass().getSimpleName() + ": " + e.getMessage());
             }
@@ -204,12 +236,12 @@ public class SeatunnelRestClient {
         throw new IOException(String.join("; ", failures));
     }
 
-    private String send(String url, String method, String body) throws IOException {
+    private String send(String url, String method, String body, int readTimeoutMillis) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         try {
             connection.setRequestMethod(method);
             connection.setConnectTimeout(TIMEOUT_MILLIS);
-            connection.setReadTimeout(TIMEOUT_MILLIS);
+            connection.setReadTimeout(readTimeoutMillis);
             if (authorization != null) {
                 connection.setRequestProperty("Authorization", authorization);
             }

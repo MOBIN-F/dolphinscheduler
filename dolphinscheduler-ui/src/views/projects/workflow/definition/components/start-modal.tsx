@@ -329,6 +329,7 @@ export default defineComponent({
       () => {
         if (props.show) {
           getStartParamsList(props.row.code)
+          startState.startForm.seatunnelRestore = true
           restructureForm(startState.startForm)
           if (props.taskCode)
             startState.startForm.startNodeList = props.taskCode
@@ -698,6 +699,24 @@ export default defineComponent({
               }}
             </NDynamicInput>
           </NFormItem>
+          {this.hasSeatunnelTask && (
+            <NFormItem
+              label={t('project.workflow.seatunnel_savepoint')}
+              path='seatunnelRestore'
+            >
+              <NSpace vertical size={4}>
+                <NCheckbox
+                  v-model:checked={this.startForm.seatunnelRestore}
+                  class='checkbox-seatunnel-restore'
+                >
+                  {t('project.workflow.seatunnel_restore')}
+                </NCheckbox>
+                <span style={{ fontSize: '12px', opacity: 0.65 }}>
+                  {t('project.workflow.seatunnel_restore_tips')}
+                </span>
+              </NSpace>
+            </NFormItem>
+          )}
           <NFormItem
             label={t('project.workflow.whether_dry_run')}
             path='dryRun'

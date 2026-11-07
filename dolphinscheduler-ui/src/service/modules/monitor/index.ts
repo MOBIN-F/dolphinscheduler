@@ -55,6 +55,37 @@ export function querySeatunnelCluster(): any {
   })
 }
 
+export function savepointSeatunnelJob(jobId: string): any {
+  return axios({
+    url: `/monitor/seatunnel-cluster/jobs/${encodeURIComponent(
+      jobId
+    )}/savepoint`,
+    method: 'post'
+  })
+}
+
+export function savepointSeatunnelCluster(): any {
+  return axios({
+    url: '/monitor/seatunnel-cluster/savepoint',
+    method: 'post'
+  })
+}
+
+export function querySeatunnelRestoreCandidates(): any {
+  return axios({
+    url: '/monitor/seatunnel-cluster/restore-candidates',
+    method: 'get'
+  })
+}
+
+export function restoreSeatunnelCluster(workflowInstanceIds: number[]): any {
+  return axios({
+    url: '/monitor/seatunnel-cluster/restore',
+    method: 'post',
+    data: { workflowInstanceIds: workflowInstanceIds.join(',') }
+  })
+}
+
 export function queryKafkaLag(all: boolean): any {
   return axios({
     url: '/monitor/kafka-lag',

@@ -38,6 +38,8 @@ type Exec =
 interface ExecuteReq {
   executeType: Execute
   workflowInstanceId: number
+  // REPEAT_RUNNING: the SeaTunnel tasks restore their last savepoints
+  seatunnelRestore?: boolean
 }
 
 interface ExecuteTaskReq {

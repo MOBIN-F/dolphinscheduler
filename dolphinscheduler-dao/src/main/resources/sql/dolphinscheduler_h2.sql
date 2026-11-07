@@ -1535,3 +1535,18 @@ CREATE TABLE `t_ds_jdbc_registry_data_change_event`
 -- ----------------------------
 -- Table structure for jdbc registry
 -- ----------------------------
+
+-- ----------------------------
+-- Table structure for t_ds_seatunnel_savepoint_batch
+-- ----------------------------
+DROP TABLE IF EXISTS t_ds_seatunnel_savepoint_batch CASCADE;
+CREATE TABLE t_ds_seatunnel_savepoint_batch
+(
+    id int NOT NULL AUTO_INCREMENT,
+    operator_id int DEFAULT NULL,
+    operator_name varchar(64) DEFAULT NULL,
+    create_time datetime DEFAULT NULL,
+    jobs text DEFAULT NULL,
+    task_instance_ids text DEFAULT NULL,
+    PRIMARY KEY (id)
+);

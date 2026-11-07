@@ -58,7 +58,6 @@ import org.apache.dolphinscheduler.service.exceptions.CronParseException;
 
 import org.apache.commons.lang3.StringUtils;
 
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
 import java.time.LocalDateTime;
@@ -81,7 +80,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import javax.annotation.PreDestroy;
@@ -102,7 +100,6 @@ import com.google.common.util.concurrent.ThreadFactoryBuilder;
 @Slf4j
 public class AiAssistantServiceImpl implements AiAssistantService {
 
-    private static final long EMITTER_TIMEOUT_MILLIS = TimeUnit.MINUTES.toMillis(10);
     private static final long RATE_LIMIT_WINDOW_MILLIS = TimeUnit.MINUTES.toMillis(1);
 
     private static final Set<String> ASSISTANTS = Set.of("seatunnel");
@@ -127,9 +124,12 @@ public class AiAssistantServiceImpl implements AiAssistantService {
     /**
      * Each request runs several LLM calls and a validation process, so the concurrency is bounded.
      */
-    private final ExecutorService executor = new ThreadPoolExecutor(2, 16, 60, TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(32),
-            new ThreadFactoryBuilder().setNameFormat("ai-assistant-%d").setDaemon(true).build());
+    private final ExecutorService executor;
+
+    /**
+     * The requests, independent of the connections of the browsers
+     */
+    private final SeatunnelChatTurns turns;
 
     // user id -> request times in the current window
     private final Cache<Integer, Deque<Long>> requestTimes = CacheBuilder.newBuilder()
@@ -150,6 +150,13 @@ public class AiAssistantServiceImpl implements AiAssistantService {
         this.userDao = userDao;
         this.connectionService = connectionService;
         this.scheduleAssistant = scheduleAssistant;
+        AiProperties.Chat chat = aiProperties.getChat();
+        int core = Math.max(1, chat.getCoreThreads());
+        // a request waits in the queue only when the core threads are busy
+        this.executor = new ThreadPoolExecutor(core, Math.max(core, chat.getMaxThreads()), 60, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(Math.max(1, chat.getQueueCapacity())),
+                new ThreadFactoryBuilder().setNameFormat("ai-assistant-%d").setDaemon(true).build());
+        this.turns = new SeatunnelChatTurns(chat);
     }
 
     @Override
@@ -174,40 +181,64 @@ public class AiAssistantServiceImpl implements AiAssistantService {
         projectService.checkProjectAndAuthThrowException(loginUser, request.getProjectCode(), WORKFLOW_UPDATE);
         acquire(loginUser);
 
-        SseEmitter emitter = new SseEmitter(EMITTER_TIMEOUT_MILLIS);
-        AtomicBoolean cancelled = new AtomicBoolean(false);
-        emitter.onCompletion(() -> cancelled.set(true));
-        emitter.onTimeout(() -> cancelled.set(true));
-        emitter.onError(error -> cancelled.set(true));
-
         // Checks that the user may use the selected connections, the secrets stay on the server
         SeatunnelConnectionService.ResolvedContext connections =
                 connectionService.resolve(loginUser, request.getConnections(), request.getTaskCode());
         SeatunnelChatRequest chatRequest = new SeatunnelChatRequest(request.getHistory(), request.getUserInput(),
                 request.getCurrentScript(), request.getContext(), connections.getSelections(),
                 connections.getReferences(), connectionService.toolBackend(loginUser), request.getTaskCode());
+        // The request goes on when the connection of the browser drops, the browser resumes it with its id
+        SeatunnelChatTurns.ChatTurn turn = turns.create(loginUser.getId());
+        turn.publish("turn", Map.of("turnId", turn.id()));
+        turn.publish("status", statusData(AgentEventListener.STATUS_QUEUED, null));
         try {
             executor.execute(() -> {
                 long start = System.currentTimeMillis();
-                SseEventListener listener = new SseEventListener(emitter, cancelled);
-                agent.chat(chatRequest, listener, cancelled::get);
+                SseEventListener listener = new SseEventListener(turn);
+                try {
+                    agent.chat(chatRequest, listener, turn::isCancelled);
+                } finally {
+                    turn.finish();
+                }
                 // Audit log, the conversation content is not logged
                 log.info("AI assistant request finished, user: {}, project: {}, history size: {}, proposal: {}, "
-                        + "valid: {}, fix attempts: {}, cost: {}ms", loginUser.getUserName(),
+                        + "valid: {}, fix attempts: {}, cancelled: {}, cost: {}ms", loginUser.getUserName(),
                         request.getProjectCode(), chatRequest.history().size(), listener.proposal != null,
                         listener.proposal != null && listener.proposal.valid(),
-                        listener.proposal == null ? 0 : listener.proposal.fixAttempts(),
+                        listener.proposal == null ? 0 : listener.proposal.fixAttempts(), turn.isCancelled(),
                         System.currentTimeMillis() - start);
-                try {
-                    emitter.complete();
-                } catch (IllegalStateException e) {
-                    // already completed because the browser closed the connection
-                }
             });
         } catch (RejectedExecutionException e) {
+            turns.remove(turn);
             throw new ServiceException(Status.AI_ASSISTANT_BUSY);
         }
-        return emitter;
+        return turns.subscribe(turn, 0);
+    }
+
+    @Override
+    public SseEmitter resumeSeatunnelChat(User loginUser, String turnId, long after) {
+        if (!aiProperties.isEnabled()) {
+            throw new ServiceException(Status.AI_ASSISTANT_NOT_ENABLED);
+        }
+        SeatunnelChatTurns.ChatTurn turn = turns.get(turnId)
+                .filter(found -> found.userId() == loginUser.getId())
+                .orElseThrow(() -> new ServiceException(Status.AI_ASSISTANT_TURN_NOT_FOUND));
+        return turns.subscribe(turn, Math.max(0, after));
+    }
+
+    @Override
+    public void cancelSeatunnelChat(User loginUser, String turnId) {
+        turns.get(turnId).filter(turn -> turn.userId() == loginUser.getId()).ifPresent(turn -> {
+            log.info("User {} stopped the AI assistant request {}", loginUser.getUserName(), turnId);
+            turn.cancel();
+        });
+    }
+
+    private static Map<String, Object> statusData(String status, String detail) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("status", status);
+        data.put("detail", detail);
+        return data;
     }
 
     @Override
@@ -542,6 +573,7 @@ public class AiAssistantServiceImpl implements AiAssistantService {
     @PreDestroy
     public void close() {
         executor.shutdownNow();
+        turns.close();
     }
 
     /**
@@ -549,13 +581,11 @@ public class AiAssistantServiceImpl implements AiAssistantService {
      */
     public static class SseEventListener implements AgentEventListener {
 
-        private final SseEmitter emitter;
-        private final AtomicBoolean cancelled;
+        private final SeatunnelChatTurns.ChatTurn turn;
         private volatile SeatunnelProposal proposal;
 
-        public SseEventListener(SseEmitter emitter, AtomicBoolean cancelled) {
-            this.emitter = emitter;
-            this.cancelled = cancelled;
+        public SseEventListener(SeatunnelChatTurns.ChatTurn turn) {
+            this.turn = turn;
         }
 
         @Override
@@ -565,10 +595,7 @@ public class AiAssistantServiceImpl implements AiAssistantService {
 
         @Override
         public void onStatus(String status, String detail) {
-            Map<String, Object> data = new HashMap<>();
-            data.put("status", status);
-            data.put("detail", detail);
-            send("status", data);
+            send("status", statusData(status, detail));
         }
 
         @Override
@@ -654,15 +681,11 @@ public class AiAssistantServiceImpl implements AiAssistantService {
         }
 
         private void send(String name, Object data) {
-            if (cancelled.get()) {
+            if (turn.isCancelled()) {
                 return;
             }
-            try {
-                emitter.send(SseEmitter.event().name(name).data(JSONUtils.toJsonString(data)));
-            } catch (IOException | IllegalStateException e) {
-                // The browser closed the connection, stop the request
-                cancelled.set(true);
-            }
+            // kept for a browser that reconnects
+            turn.publish(name, data);
         }
     }
 }

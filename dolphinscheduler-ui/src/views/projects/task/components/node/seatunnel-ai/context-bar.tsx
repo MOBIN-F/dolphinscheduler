@@ -15,7 +15,15 @@
  * limitations under the License.
  */
 
-import { computed, defineComponent, PropType, reactive, ref } from 'vue'
+import {
+  computed,
+  defineComponent,
+  nextTick,
+  PropType,
+  reactive,
+  ref,
+  watch
+} from 'vue'
 import {
   NButton,
   NCheckbox,
@@ -69,6 +77,19 @@ export default defineComponent({
   },
   setup(props) {
     const { t } = useI18n()
+    // The name of a new table is typed once its database is chosen
+    const newTableInputs: Record<string, any> = {}
+    watch(
+      () => {
+        const item = props.context.selection('SINK')
+        return item.createTable ? item.newTable : null
+      },
+      (table, previous) => {
+        if (table !== null && table.endsWith('.') && table !== previous) {
+          nextTick(() => newTableInputs.SINK?.focus?.())
+        }
+      }
+    )
     // Whether the user talked with the AI, the notes of the selection changes do not count
     const chatted = () =>
       !!props.session?.state.messages.some((message) => !message.note)
@@ -123,9 +144,28 @@ export default defineComponent({
       if (props.context.typeOf(item.connectionKey)?.autoCreateTable === false) {
         return null
       }
+      if (!item.connectionKey) {
+        // Shown before the choice: the database is clicked in the picker
+        return (
+          <div class={styles.extra}>
+            <NTooltip>
+              {{
+                trigger: () => (
+                  <NCheckbox size='small' disabled checked={false}>
+                    {t('project.node.ai_context_create_table')}
+                  </NCheckbox>
+                ),
+                default: () =>
+                  t('project.node.ai_context_choose_connection_first')
+              }}
+            </NTooltip>
+          </div>
+        )
+      }
       const database = item.createTable
         ? item.newTable.split('.')[0]
         : (item.objects[0] || '').split('.')[0]
+      const name = item.newTable.split('.').slice(1).join('.')
       return (
         <div class={styles.extra}>
           <NCheckbox
@@ -142,14 +182,16 @@ export default defineComponent({
           </NCheckbox>
           {item.createTable && (
             <NInput
+              ref={(el: any) => (newTableInputs[role] = el)}
               size='small'
               disabled={props.readonly || !database}
+              status={database && !name.trim() ? 'error' : undefined}
               placeholder={
                 database
-                  ? t('project.node.ai_context_new_table')
+                  ? t('project.node.ai_context_new_table_required')
                   : t('project.node.ai_picker_choose_database')
               }
-              value={item.newTable.split('.').slice(1).join('.')}
+              value={name}
               onUpdateValue={(value: string) => {
                 item.newTable = database + '.' + value
                 props.context.scheduleDescribe(role)
@@ -571,7 +613,9 @@ export default defineComponent({
         role === 'SOURCE' && !item.describing
           ? describedFieldNames(item.descriptions)
           : []
-      const newTable = sink && type?.objectKind === 'table'
+      // Before the choice of the connection the box is shown disabled: the database is clicked in the picker
+      const newTable =
+        sink && (!item.connectionKey || type?.objectKind === 'table')
       return (
         <div class={[styles.role, styles['role-wrap']]}>
           <span class={styles.label}>{roleLabel(role)}</span>
@@ -579,7 +623,6 @@ export default defineComponent({
             role={role}
             context={props.context}
             readonly={props.readonly}
-            pickDatabase={newTable && item.createTable}
           />
           <span class={styles.status}>{renderStatus(role)}</span>
           {newTable && renderNewTable(role)}

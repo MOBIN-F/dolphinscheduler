@@ -29,6 +29,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
@@ -112,6 +113,36 @@ public class SeatunnelRestClientTest {
 
         client.stopJob(1166206593352597505L);
         Assertions.assertEquals("{\"jobId\":1166206593352597505,\"isStopWithSavePoint\":false}", stopBody.get());
+    }
+
+    @Test
+    public void testStopWithSavepoint() throws Exception {
+        String unreachable = "http://127.0.0.1:" + freePort();
+        SeatunnelRestClient client = new SeatunnelRestClient(Arrays.asList(unreachable, url()), null, 60);
+        Assertions.assertTrue(client.stopJobWithSavepoint(1166206593352597505L, 5000));
+        Assertions.assertEquals("{\"jobId\":1166206593352597505,\"isStopWithSavePoint\":true}", stopBody.get());
+
+        // the savepoint takes longer than the wait: the request is not sent to the next node
+        AtomicInteger slowRequests = new AtomicInteger();
+        server.createContext("/slow/stop-job", exchange -> {
+            slowRequests.incrementAndGet();
+            try {
+                Thread.sleep(1000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            respond(exchange, 200, "{}");
+        });
+        client = new SeatunnelRestClient(Arrays.asList(url() + "/slow", url() + "/slow"), null, 60);
+        Assertions.assertFalse(client.stopJobWithSavepoint(1166206593352597505L, 200));
+        Assertions.assertEquals(1, slowRequests.get());
+
+        server.createContext("/refused/stop-job", exchange -> respond(exchange, 400, "{\"err\":\"not running\"}"));
+        SeatunnelRestClient refused = new SeatunnelRestClient(Collections.singletonList(url() + "/refused"), null,
+                60);
+        IOException e = Assertions.assertThrows(IOException.class,
+                () -> refused.stopJobWithSavepoint(1166206593352597505L, 5000));
+        Assertions.assertTrue(e.getMessage().contains("HTTP 400"), e.getMessage());
     }
 
     @Test

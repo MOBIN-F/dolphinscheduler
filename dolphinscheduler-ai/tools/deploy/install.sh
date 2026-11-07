@@ -16,10 +16,11 @@
 # limitations under the License.
 #
 
-# Installs the SeaTunnel AI assistant into DolphinScheduler 3.4.2: api-server, master-server and worker-server,
-# and with the worker the SeaTunnel task plugin in plugins/task-plugins.
+# Installs the SeaTunnel AI assistant into DolphinScheduler 3.4.2: api-server, master-server, worker-server and
+# alert-server, with the worker the SeaTunnel task plugin in plugins/task-plugins, with the alert server the Feishu
+# alert plugin in plugins/alert-plugins.
 #
-# Usage: install.sh <DOLPHINSCHEDULER_HOME> [--components api,master,worker] [--seatunnel-home <dir>]
+# Usage: install.sh <DOLPHINSCHEDULER_HOME> [--components api,master,worker,alert] [--seatunnel-home <dir>]
 #                   [--remove-conflicts] [--no-config] [--dry-run]
 #   --components        the servers to install, by default the ones found in DOLPHINSCHEDULER_HOME
 #   --seatunnel-home    SeaTunnel 2.3.13 installation on the api server machine, enables the engine validation
@@ -42,7 +43,7 @@ DRY_RUN=false
 KEY_PROPERTY="seatunnel.connection.encryption.key"
 
 usage() {
-  sed -n '19,33p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '19,34p' "$0" | sed 's/^# \{0,1\}//'
   exit 1
 }
 
@@ -75,17 +76,34 @@ PLUGIN_JARS="dolphinscheduler-task-seatunnel-*.jar"
 # The SeaTunnel task plugin that an older package put into worker-server/libs, the plugin is in plugins/task-plugins
 OLD_WORKER_PLUGIN="dolphinscheduler-task-seatunnel-3.4.2.jar"
 has_plugins() { ls "$PACKAGE_DIR/task-plugins"/*.jar >/dev/null 2>&1; }
+# The alert plugins of the package, installed with the alert server: the jars of the plugin in plugins/alert-plugins
+ALERT_PLUGINS_DIR="$DS_HOME/plugins/alert-plugins"
+ALERT_PLUGIN_JARS="dolphinscheduler-alert-feishu-*.jar"
+has_alert_plugins() { ls "$PACKAGE_DIR/alert-plugins"/*.jar >/dev/null 2>&1; }
+# A Feishu plugin in alert-server/libs comes first in the classpath of the alert server, the new one would not be used
+OLD_ALERT_PLUGIN="dolphinscheduler-alert-feishu-3.4.2.jar"
+# The jar of the server that tells its version
+server_jar() {
+  case "$1" in
+    alert) echo "dolphinscheduler-alert-server-3.4.2.jar" ;;
+    *) echo "dolphinscheduler-$1-3.4.2.jar" ;;
+  esac
+}
 main_class() {
   case "$1" in
     api) echo "org.apache.dolphinscheduler.api.ApiApplicationServer" ;;
     master) echo "org.apache.dolphinscheduler.server.master.MasterServer" ;;
     worker) echo "org.apache.dolphinscheduler.server.worker.WorkerServer" ;;
+    alert) echo "org.apache.dolphinscheduler.alert.AlertServer" ;;
   esac
 }
 
 if [ -z "$COMPONENTS" ]; then
-  for component in api master worker; do
-    [ -d "$(server_dir $component)/libs" ] && COMPONENTS="$COMPONENTS,$component"
+  for component in api master worker alert; do
+    [ -d "$(server_dir $component)/libs" ] || continue
+    # an older package has no alert server
+    [ "$component" != alert ] || [ -d "$PACKAGE_DIR/alert-server-libs" ] || continue
+    COMPONENTS="$COMPONENTS,$component"
   done
   COMPONENTS=${COMPONENTS#,}
 fi
@@ -102,7 +120,7 @@ coordinates() {
 }
 
 echo "== Checks (components: ${COMPONENTS:-none})"
-[ -n "$COMPONENTS" ] || fail "no api-server, master-server or worker-server in $DS_HOME"
+[ -n "$COMPONENTS" ] || fail "no api-server, master-server, worker-server or alert-server in $DS_HOME"
 
 # 1. Package integrity
 if command -v sha256sum >/dev/null; then
@@ -122,17 +140,21 @@ CONFLICTS_FILE=$(mktemp)
 trap 'rm -f "$CONFLICTS_FILE"' EXIT
 IFS=',' read -r -a COMPONENT_LIST <<< "$COMPONENTS"
 for component in "${COMPONENT_LIST[@]}"; do
-  case "$component" in api|master|worker) ;; *) fail "unknown component $component"; continue ;; esac
+  case "$component" in api|master|worker|alert) ;; *) fail "unknown component $component"; continue ;; esac
   dir=$(server_dir "$component")
   libs="$dir/libs"
   if [ ! -d "$libs" ]; then
     fail "$libs not found"
     continue
   fi
-  if [ -f "$libs/dolphinscheduler-$component-3.4.2.jar" ]; then
+  if [ ! -d "$PACKAGE_DIR/$component-server-libs" ]; then
+    fail "$PACKAGE_DIR/$component-server-libs not found, this package does not install the $component server"
+    continue
+  fi
+  if [ -f "$libs/$(server_jar "$component")" ]; then
     ok "$component-server: DolphinScheduler 3.4.2"
   else
-    fail "$libs/dolphinscheduler-$component-3.4.2.jar not found, this package is for DolphinScheduler 3.4.2 only"
+    fail "$libs/$(server_jar "$component") not found, this package is for DolphinScheduler 3.4.2 only"
   fi
   # Everything the installation writes, so that it does not fail half way
   NOT_WRITABLE=""
@@ -158,6 +180,23 @@ for component in "${COMPONENT_LIST[@]}"; do
     fi
     if [ -f "$libs/$OLD_WORKER_PLUGIN" ]; then
       ok "$libs/$OLD_WORKER_PLUGIN (put there by an older package) will be removed, the plugin is in $PLUGINS_DIR"
+    fi
+  fi
+  if [ "$component" = alert ] && has_alert_plugins; then
+    if [ ! -d "$ALERT_PLUGINS_DIR" ]; then
+      fail "$ALERT_PLUGINS_DIR not found"
+    else
+      [ -w "$ALERT_PLUGINS_DIR" ] || NOT_WRITABLE="$NOT_WRITABLE $ALERT_PLUGINS_DIR"
+      for jar in "$PACKAGE_DIR/alert-plugins"/*.jar; do
+        if [ -f "$ALERT_PLUGINS_DIR/$(basename "$jar")" ]; then
+          ok "alert plugin $(basename "$jar") will be replaced"
+        else
+          warn "$ALERT_PLUGINS_DIR/$(basename "$jar") not found, it will be added"
+        fi
+      done
+    fi
+    if [ -f "$libs/$OLD_ALERT_PLUGIN" ]; then
+      ok "$libs/$OLD_ALERT_PLUGIN will be removed (kept in the backup), it would hide the plugin in $ALERT_PLUGINS_DIR"
     fi
   fi
   if [ "$component" = api ]; then
@@ -230,7 +269,8 @@ if has api; then
   MISSING=0
   for prefix in jackson-databind jackson-core jackson-annotations slf4j-api httpclient httpcore commons-codec \
     commons-logging reactive-streams eventstream snappy-java aws-java-sdk-s3; do
-    if ! ls "$API/libs" 2>/dev/null | grep -Eq "^${prefix}-[0-9][^/]*\.jar$"; then
+    # grep reads all the input: with pipefail, grep -q exiting early makes ls fail with SIGPIPE
+    if ! ls "$API/libs" 2>/dev/null | grep -E "^${prefix}-[0-9][^/]*\.jar$" >/dev/null; then
       fail "$prefix-*.jar not found in $API/libs, the AI assistant needs it"
       MISSING=$((MISSING + 1))
     fi
@@ -302,16 +342,20 @@ for component in "${COMPONENT_LIST[@]}"; do
     cp -a "$dir/conf/application.yaml" "$BACKUP/api-server/application.yaml"
   fi
 done
-# The jars of the task plugins, not the whole directory: it has the plugins of every task type
+# The jars of the plugins of the package, not the whole directory: it has the plugins of every type
 save_plugins() {
-  mkdir -p "$1"
-  for jar in "$PLUGINS_DIR"/$PLUGIN_JARS; do
-    [ -f "$jar" ] && cp -a "$jar" "$1/"
+  local dir="$1" jars="$2" saved="$3"
+  mkdir -p "$saved"
+  for jar in "$dir"/$jars; do
+    [ -f "$jar" ] && cp -a "$jar" "$saved/"
   done
   return 0
 }
 if has worker && has_plugins; then
-  save_plugins "$BACKUP/plugins/task-plugins"
+  save_plugins "$PLUGINS_DIR" "$PLUGIN_JARS" "$BACKUP/plugins/task-plugins"
+fi
+if has alert && has_alert_plugins; then
+  save_plugins "$ALERT_PLUGINS_DIR" "$ALERT_PLUGIN_JARS" "$BACKUP/plugins/alert-plugins"
 fi
 echo "$BACKUP" > "$DS_HOME/ai-backup-latest"
 # The state before the first installation, the default of rollback.sh
@@ -321,6 +365,13 @@ ORIGINAL=$(cat "$DS_HOME/ai-backup-original")
 if has worker && has_plugins && [ "$ORIGINAL" != "$BACKUP" ] && [ -d "$ORIGINAL" ] \
   && [ ! -d "$ORIGINAL/plugins/task-plugins" ]; then
   mkdir -p "$ORIGINAL/plugins" && cp -a "$BACKUP/plugins/task-plugins" "$ORIGINAL/plugins/"
+fi
+# Neither did an older package change the alert server
+if has alert && [ "$ORIGINAL" != "$BACKUP" ] && [ -d "$ORIGINAL" ] && [ ! -d "$ORIGINAL/alert-server" ]; then
+  cp -a "$BACKUP/alert-server" "$ORIGINAL/"
+  if [ -d "$BACKUP/plugins/alert-plugins" ]; then
+    mkdir -p "$ORIGINAL/plugins" && cp -a "$BACKUP/plugins/alert-plugins" "$ORIGINAL/plugins/"
+  fi
 fi
 echo "  done"
 
@@ -336,16 +387,16 @@ restore_dir() {
   cp -a "$saved/." "$target/" 2>/dev/null || true
   diff -rq "$saved" "$target" >/dev/null 2>&1
 }
-# Replaces the jars of the task plugins with the saved ones, then compares them
+# Replaces the jars of the plugins with the saved ones, then compares them
 restore_plugins() {
-  local saved="$1" jar
-  rm -f "$PLUGINS_DIR"/$PLUGIN_JARS 2>/dev/null || true
-  cp -a "$saved/." "$PLUGINS_DIR/" 2>/dev/null || true
+  local saved="$1" dir="$2" jars="$3" jar
+  rm -f "$dir"/$jars 2>/dev/null || true
+  cp -a "$saved/." "$dir/" 2>/dev/null || true
   for jar in "$saved"/*.jar; do
     [ -e "$jar" ] || continue
-    cmp -s "$jar" "$PLUGINS_DIR/$(basename "$jar")" || return 1
+    cmp -s "$jar" "$dir/$(basename "$jar")" || return 1
   done
-  for jar in "$PLUGINS_DIR"/$PLUGIN_JARS; do
+  for jar in "$dir"/$jars; do
     [ -e "$jar" ] || continue
     [ -e "$saved/$(basename "$jar")" ] || return 1
   done
@@ -369,7 +420,11 @@ restore() {
     fi
   done
   if [ -d "$BACKUP/plugins/task-plugins" ]; then
-    restore_plugins "$BACKUP/plugins/task-plugins" || failed="$failed $PLUGINS_DIR"
+    restore_plugins "$BACKUP/plugins/task-plugins" "$PLUGINS_DIR" "$PLUGIN_JARS" || failed="$failed $PLUGINS_DIR"
+  fi
+  if [ -d "$BACKUP/plugins/alert-plugins" ]; then
+    restore_plugins "$BACKUP/plugins/alert-plugins" "$ALERT_PLUGINS_DIR" "$ALERT_PLUGIN_JARS" \
+      || failed="$failed $ALERT_PLUGINS_DIR"
   fi
   if [ -n "$failed" ]; then
     echo "RESTORE INCOMPLETE, these are not the same as the backup:$failed" >&2
@@ -414,10 +469,22 @@ for component in "${COMPONENT_LIST[@]}"; do
     [ ! -e "$dir/libs/$OLD_WORKER_PLUGIN" ]
     echo "  plugins/task-plugins: installed $(cd "$PACKAGE_DIR/task-plugins" && ls *.jar | tr '\n' ' ')"
   fi
+  if [ "$component" = alert ] && has_alert_plugins; then
+    if [ -f "$dir/libs/$OLD_ALERT_PLUGIN" ]; then
+      rm -f "$dir/libs/$OLD_ALERT_PLUGIN"
+      echo "  alert-server: removed libs/$OLD_ALERT_PLUGIN, the plugin is in $ALERT_PLUGINS_DIR"
+    fi
+    cp "$PACKAGE_DIR/alert-plugins"/*.jar "$ALERT_PLUGINS_DIR/"
+    for jar in "$PACKAGE_DIR/alert-plugins"/*.jar; do
+      cmp -s "$jar" "$ALERT_PLUGINS_DIR/$(basename "$jar")"
+    done
+    [ ! -e "$dir/libs/$OLD_ALERT_PLUGIN" ]
+    echo "  plugins/alert-plugins: installed $(cd "$PACKAGE_DIR/alert-plugins" && ls *.jar | tr '\n' ' ')"
+  fi
   if [ "$component" = api ]; then
     rm -rf "$UI_TMP" && mkdir -p "$UI_TMP"
     # GNU tar warns about the extended headers of macOS tar for every file, they are not needed
-    if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+    if tar --version 2>/dev/null | grep 'GNU tar' >/dev/null; then
       tar --warning=no-unknown-keyword -xzf "$PACKAGE_DIR/ui/dolphinscheduler-ui-3.4.2-ai.tar.gz" -C "$UI_TMP"
     else
       tar -xzf "$PACKAGE_DIR/ui/dolphinscheduler-ui-3.4.2-ai.tar.gz" -C "$UI_TMP"
@@ -435,7 +502,7 @@ for component in "${COMPONENT_LIST[@]}"; do
       echo "  api-server: appended the 'ai:' section to conf/application.yaml"
     fi
     # Two versions of an AWS SDK jar must not be in the classpath
-    if ls "$dir/libs" | grep -Fxq -f <(grep -v '^[[:space:]]*$' "$PACKAGE_DIR/remove-from-api-server-libs.txt"); then
+    if ls "$dir/libs" | grep -Fx -f <(grep -v '^[[:space:]]*$' "$PACKAGE_DIR/remove-from-api-server-libs.txt") >/dev/null; then
       echo "  old AWS SDK jars still exist" >&2
       false
     fi
@@ -454,6 +521,7 @@ Installed: $COMPONENTS. Backup: $BACKUP
 Next steps:
   1. Make sure the SQL files were run on the metadata database (this script never touches the database)
   2. Make sure the api server's IAM role can call Bedrock (see DEPLOY.md)
-  3. Start the servers: $DS_HOME/bin/dolphinscheduler-daemon.sh start <api-server|master-server|worker-server>
+     With the alert server: fill "DS UI URL" of the Feishu alert instances for the links of the card
+  3. Start the servers: $DS_HOME/bin/dolphinscheduler-daemon.sh start <api-server|master-server|worker-server|alert-server>
 Roll back: $PACKAGE_DIR/rollback.sh $DS_HOME
 EOF

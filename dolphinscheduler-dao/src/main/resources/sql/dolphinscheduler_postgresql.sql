@@ -1527,3 +1527,18 @@ create table t_ds_jdbc_registry_data_change_event
     create_time        timestamp not null default current_timestamp,
     primary key (id)
 );
+
+--
+-- Table structure for t_ds_seatunnel_savepoint_batch
+--
+DROP TABLE IF EXISTS t_ds_seatunnel_savepoint_batch;
+CREATE TABLE t_ds_seatunnel_savepoint_batch
+(
+    id serial NOT NULL,
+    operator_id int DEFAULT NULL,
+    operator_name varchar(64) DEFAULT NULL,
+    create_time timestamp DEFAULT NULL,
+    jobs text DEFAULT NULL,
+    task_instance_ids text DEFAULT NULL,
+    PRIMARY KEY (id)
+);

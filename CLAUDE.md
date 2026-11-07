@@ -153,6 +153,67 @@ A **user** hits the UI, which calls the API server. The API server writes to the
 - **Do not break wire / DB compatibility** silently. Changes to `extract-*` RPC interfaces, `dao` entities, enum values, and `spi.DbType` ripple to deployed clusters mid-upgrade.
 - **Only one registry / storage / DB dialect is active at runtime**. Code paths that check "which one" belong inside the plugin SPI, not sprinkled through services.
 
+## Fork: SeaTunnel AI 部署包
+
+本分支（`dev-3.4.2-ai-seatunnel`）在 DolphinScheduler 3.4.2 上增加了 SeaTunnel AI 助手等功能，通过独立的部署包（`target/ds-ai-deploy-3.4.2.tar.gz`）安装到已有集群。打包和安装脚本 `install.sh` / `rollback.sh` 每次都必须遵守下面的规则。
+
+### Agent 硬性约束
+
+- **不允许执行 `git commit` 和 `git push`**（包括 `--amend`、打 tag、强制推送）：只修改工作区，由用户自己提交。
+- **代码中不写任何密钥**（API Key、AK/SK、webhook token），测试用占位符或环境变量。
+- **部署脚本中不写任何 SQL 操作**：`install.sh` / `rollback.sh` 不连接、不修改数据库。SQL 只放在单独的 `.sql` 文件中，由用户手动执行。
+- 未经允许，不向外部服务发送任何内容，例如飞书 webhook。获准后也只发送一次。
+- 不删除工作流或线上数据。
+
+### 打包步骤（每次都按这个顺序）
+
+1. 构建改动涉及的模块（离线）：`./mvnw -o install -pl <模块> -DskipTests`。部署包用到的模块有：`dolphinscheduler-ai`、`dolphinscheduler-api`、`dolphinscheduler-dao`、`dolphinscheduler-extract/dolphinscheduler-extract-master`、`dolphinscheduler-master`、`dolphinscheduler-task-executor`、`dolphinscheduler-worker`、`dolphinscheduler-task-plugin/dolphinscheduler-task-seatunnel`、`dolphinscheduler-alert/dolphinscheduler-alert-server`、`dolphinscheduler-alert/dolphinscheduler-alert-plugins/dolphinscheduler-alert-feishu`。
+2. 有前端改动时构建前端（没有 pnpm）：在 `dolphinscheduler-ui` 目录下执行 `PATH=$PWD/node:$PATH node_modules/.bin/vite build --mode production`。
+3. 格式化：执行 `./mvnw spotless:apply`，之后用 `git checkout <module>/pom.xml` 还原被 Spotless 改动的 pom。
+4. 打包：执行 `bash dolphinscheduler-ai/tools/deploy/build-pkg.sh`，生成 `target/ds-ai-deploy/` 和 `target/ds-ai-deploy-3.4.2.tar.gz`，其中含 `SHA256SUMS`。AI 模块的第三方 jar 取自 `$DS_AI_BUILD_HOME/api-server-libs/`（默认 `~/.ds-ai-build`）。`build-pkg.sh` 本身不进部署包。
+5. 在模拟的 `DS_HOME` 上验证，见下面“安装脚本约束”第 9 条。
+6. 告诉用户压缩包的 SHA256 和 MD5，以及需要更新哪些服务、需要手动执行哪些 SQL。
+
+### 部署包目录与安装位置
+
+| 包内目录 | 安装到 | 组件 |
+|---|---|---|
+| `api-server-libs/`、`ui/`、`application-ai.yaml` | `api-server/libs`、`api-server/ui`、`api-server/conf/application.yaml`（末尾追加 `ai:` 段） | api |
+| `master-server-libs/` | `master-server/libs` | master |
+| `worker-server-libs/`、`task-plugins/` | `worker-server/libs`、`plugins/task-plugins` | worker |
+| `alert-server-libs/`、`alert-plugins/` | `alert-server/libs`、`plugins/alert-plugins` | alert |
+| `*.sql` | 不安装，由用户手动执行 | — |
+
+### 安装脚本约束（修改 `install.sh` / `rollback.sh` 时必须保持）
+
+1. **组件**：
+   - 支持 `api,master,worker,alert`，不传 `--components` 时自动识别 `DS_HOME` 中已有的服务。
+   - 版本检查用 `server_jar`（alert 对应 `dolphinscheduler-alert-server-3.4.2.jar`）。
+   - 服务停止检查用 `main_class`，两个脚本中的 `main_class` 必须一致。
+2. **先检查，后修改**：
+   - 检查项：包完整性（`SHA256SUMS`）、版本、服务已停止、文件可写、jar 版本冲突（`--remove-conflicts`）、api 的 JDK 17、api 与 master 的 `seatunnel.connection.encryption.key` 一致。
+   - 有任何错误都退出，什么都不改；`--dry-run` 只检查。
+3. **备份**：
+   - 每次新建 `ai-backup-<时间>`，不复用已有目录。
+   - 记录 `ai-backup-latest`；`ai-backup-original` 只在第一次安装时写入。
+   - 旧版本部署包没有改过的目录（例如 `plugins/*`、`alert-server`），要补进 original 备份，保证完全回滚能回到最初的状态。
+4. **插件目录只替换本包的插件 jar**：
+   - `plugins/task-plugins` 中只替换 `dolphinscheduler-task-seatunnel-*.jar`，`plugins/alert-plugins` 中只替换 `dolphinscheduler-alert-feishu-*.jar`。
+   - 备份和恢复的范围也只限这些 jar，不动其他插件。
+5. **放错位置的旧插件要移除，并保留在备份中**：
+   - `worker-server/libs/dolphinscheduler-task-seatunnel-3.4.2.jar`；
+   - `alert-server/libs/dolphinscheduler-alert-feishu-3.4.2.jar`（它在 classpath 中排在前面，会让新插件失效）。
+6. **安装后逐个文件 `cmp` 校验**：
+   - 任何一步失败，都由 `trap restore ERR` 自动还原，并校验还原结果。
+   - 还原不完整时退出码为 2，并给出 `rollback.sh` 命令。
+7. **不连接数据库、不执行 SQL**：api 只在 `application.yaml` 末尾追加 `ai:` 段，已经有 `ai:` 段时不改。
+8. **改动要同步**：部署包新增一类文件时，`build-pkg.sh`、`install.sh`（检查、备份、安装、校验、还原）、`rollback.sh`、`DEPLOY.md` 必须一起修改。
+9. **每次修改脚本后都要验证**：在 `mktemp -d` 创建的模拟 `DS_HOME` 上：
+   - 执行 `bash -n`；
+   - 执行 `--dry-run`；
+   - 安装后执行 `rollback.sh`，用快照（`find … | xargs shasum`）对比，结果必须与安装前完全一致；
+   - 涉及多次安装时，还要验证完全回滚能回到第一次安装之前的状态。
+
 ## External references
 
 - Release docs (version-specific): https://dolphinscheduler.apache.org/en-us/docs

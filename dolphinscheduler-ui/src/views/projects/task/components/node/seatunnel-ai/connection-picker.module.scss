@@ -137,3 +137,15 @@
     flex: 1 1 auto;
   }
 }
+
+.sink-tip {
+  font-size: 12px;
+  padding: 2px 0 6px;
+  color: var(--n-text-color-3, #8a8a8a);
+}
+
+.creates {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

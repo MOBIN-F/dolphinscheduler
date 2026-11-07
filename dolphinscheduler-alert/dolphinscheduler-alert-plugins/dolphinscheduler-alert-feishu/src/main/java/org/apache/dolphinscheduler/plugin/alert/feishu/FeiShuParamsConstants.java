@@ -40,6 +40,18 @@ public final class FeiShuParamsConstants {
 
     static final String NAME_FEI_SHU_PASSWORD = "Password";
 
+    static final String UI_URL = "DS UI URL (DS 页面地址)";
+
+    static final String NAME_UI_URL = "UiUrl";
+
+    static final String MESSAGE_FORMAT = "Message format (消息格式)";
+
+    static final String NAME_MESSAGE_FORMAT = "MessageFormat";
+
+    static final String FORMAT_CARD = "card";
+
+    static final String FORMAT_TEXT = "text";
+
     private FeiShuParamsConstants() {
         throw new UnsupportedOperationException("This is a utility class and cannot be instantiated");
     }

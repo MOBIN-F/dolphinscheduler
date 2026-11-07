@@ -80,8 +80,10 @@ public class ConnectionSelectionTest {
         String existingPrompt = existing.toPrompt();
         Assertions.assertTrue(existingPrompt.contains("The target table exists"), existingPrompt);
         Assertions.assertTrue(existingPrompt.contains("never schema_save_mode = \"RECREATE_SCHEMA\""), existingPrompt);
-        Assertions.assertTrue(existingPrompt.contains("- id: int4, primary key, not null"), existingPrompt);
-        Assertions.assertTrue(existingPrompt.contains("- flag: int4, not null, has default"), existingPrompt);
+        Assertions.assertTrue(existingPrompt.contains("- id: int4 (schema type \"int\"), primary key, not null"),
+                existingPrompt);
+        Assertions.assertTrue(existingPrompt.contains("- flag: int4 (schema type \"int\"), not null, has default"),
+                existingPrompt);
 
         // The rendered block passes the local validation once the job options are added
         String config = "env { job.mode = \"BATCH\" }\n"
@@ -107,8 +109,10 @@ public class ConnectionSelectionTest {
         Assertions.assertTrue(prompt.contains("url = \"jdbc:mysql://m:3306/shop?useSSL=false&useCursorFetch=true"
                 + "&zeroDateTimeBehavior=convertToNull\""), prompt);
         Assertions.assertTrue(prompt.contains("fetch_size = 10000"), prompt);
-        Assertions.assertTrue(prompt.contains("- id: BIGINT, primary key"), prompt);
-        Assertions.assertTrue(prompt.contains("- amount: DECIMAL(10,2), nullable, order amount"), prompt);
+        Assertions.assertTrue(prompt.contains("- id: BIGINT (schema type \"bigint\"), primary key"), prompt);
+        Assertions.assertTrue(
+                prompt.contains("- amount: DECIMAL(10,2) (schema type \"decimal(10, 2)\"), nullable, order amount"),
+                prompt);
         // The raw samples are not in the prompt
         Assertions.assertFalse(prompt.contains("raw"), prompt);
     }
@@ -354,7 +358,11 @@ public class ConnectionSelectionTest {
                 List.of()).toPrompt();
         Assertions.assertTrue(source.contains("AuthMech=11;Auth_Flow=1;OAuth2ClientId=c-1;"
                 + "OAuth2Secret=${stconn.dbx_sp.client_secret};UseNativeQuery=1"), source);
-        Assertions.assertTrue(source.contains("table_path = \"dw.default.users\""), source);
+        // the generic JDBC dialect drops the schema of a table_path: a query with the three-part name
+        Assertions.assertTrue(source.contains("query = \"SELECT * FROM dw.default.users\""), source);
+        Assertions.assertFalse(source.contains("table_path ="), source);
+        Assertions.assertTrue(source.contains("read with `query` and the three-part name `dw.default.users`"),
+                source);
     }
 
     @Test

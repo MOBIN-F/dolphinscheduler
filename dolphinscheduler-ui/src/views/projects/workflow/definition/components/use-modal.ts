@@ -39,6 +39,9 @@ import { ITimingState, WorkflowInstanceReq } from './types'
 import { queryTenantList } from '@/service/modules/tenants'
 import { queryWorkerGroupsByProjectCode } from '@/service/modules/projects-worker-group'
 
+// The startup parameter of "restore from savepoint": master makes it an option of this run only
+const SEATUNNEL_RESTORE = 'SEATUNNEL_RESTORE_FROM_SAVEPOINT'
+
 export function useModal(
   state: any,
   ctx: SetupContext<('update:show' | 'update:row' | 'updateList')[]>
@@ -54,12 +57,15 @@ export function useModal(
     alertGroups: [],
     environmentList: [],
     startParamsList: [],
-    schedulePreviewList: []
+    schedulePreviewList: [],
+    hasSeatunnelTask: false
   })
 
   const cachedStartParams = {} as {
     [key: string]: { prop: string; value: string }[]
   }
+
+  const cachedHasSeatunnelTask = {} as { [key: string]: boolean }
 
   const handleStartDefinition = async (code: number, version: number) => {
     await state.startFormRef.validate()
@@ -72,7 +78,8 @@ export function useModal(
       const params = omit(state.startForm, [
         'startEndTime',
         'scheduleTime',
-        'dataDateType'
+        'dataDateType',
+        'seatunnelRestore'
       ]) as WorkflowInstanceReq
       if (state.startForm.dataDateType === 1) {
         const start = format(
@@ -93,8 +100,19 @@ export function useModal(
         })
       }
 
-      params.startParams = !_.isEmpty(variables.startParamsList)
-        ? JSON.stringify(variables.startParamsList)
+      const startParamsList = variables.startParamsList.filter(
+        (param) => param.prop !== SEATUNNEL_RESTORE
+      )
+      if (variables.hasSeatunnelTask && state.startForm.seatunnelRestore) {
+        startParamsList.push({
+          prop: SEATUNNEL_RESTORE,
+          direct: 'IN',
+          type: 'VARCHAR',
+          value: 'true'
+        })
+      }
+      params.startParams = !_.isEmpty(startParamsList)
+        ? JSON.stringify(startParamsList)
         : ''
       await startWorkflowInstance(params, variables.projectCode)
       window.$message.success(t('project.workflow.success'))
@@ -235,12 +253,18 @@ export function useModal(
   const getStartParamsList = (code: number) => {
     if (cachedStartParams[code]) {
       variables.startParamsList = cloneDeep(cachedStartParams[code])
+      variables.hasSeatunnelTask = !!cachedHasSeatunnelTask[code]
       return
     }
+    variables.hasSeatunnelTask = false
     queryWorkflowDefinitionByCode(code, variables.projectCode).then(
       (res: any) => {
         variables.startParamsList = res.workflowDefinition.globalParamList
         cachedStartParams[code] = cloneDeep(variables.startParamsList)
+        variables.hasSeatunnelTask = (res.taskDefinitionList || []).some(
+          (task: any) => task.taskType === 'SEATUNNEL'
+        )
+        cachedHasSeatunnelTask[code] = variables.hasSeatunnelTask
       }
     )
   }

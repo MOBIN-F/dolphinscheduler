@@ -51,6 +51,8 @@ public class AiProperties {
 
     private final Tuning tuning = new Tuning();
 
+    private final Chat chat = new Chat();
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -87,6 +89,10 @@ public class AiProperties {
         return sensitive;
     }
 
+    public Chat getChat() {
+        return chat;
+    }
+
     public Tuning getTuning() {
         return tuning;
     }
@@ -116,9 +122,20 @@ public class AiProperties {
 
         private String secretAccessKey = "";
 
+        /**
+         * How long the model may send nothing, a long reply that keeps coming is not cut
+         */
         private Duration timeout = Duration.ofSeconds(120);
 
-        private int maxTokens = 8192;
+        /**
+         * How long a model call may take while the model sends something
+         */
+        private Duration maxCallDuration = Duration.ofMinutes(15);
+
+        /**
+         * A reply cut by this limit is continued, up to 3 times
+         */
+        private int maxTokens = 16384;
 
         public String getRegion() {
             return region;
@@ -170,6 +187,14 @@ public class AiProperties {
 
         public int getMaxTokens() {
             return maxTokens;
+        }
+
+        public Duration getMaxCallDuration() {
+            return maxCallDuration;
+        }
+
+        public void setMaxCallDuration(Duration maxCallDuration) {
+            this.maxCallDuration = maxCallDuration;
         }
 
         public void setMaxTokens(int maxTokens) {
@@ -430,6 +455,98 @@ public class AiProperties {
 
         public void setMaxParallelism(int maxParallelism) {
             this.maxParallelism = maxParallelism;
+        }
+    }
+
+    /**
+     * The chat requests of the assistant: a request goes on when the connection of the browser drops, the browser
+     * gets the rest of it when it reconnects
+     */
+    public static class Chat {
+
+        /**
+         * The requests that run at the same time on an api server, the others wait
+         */
+        private int coreThreads = 4;
+
+        private int maxThreads = 16;
+
+        private int queueCapacity = 32;
+
+        /**
+         * How long a request may last
+         */
+        private Duration requestTimeout = Duration.ofMinutes(30);
+
+        /**
+         * A request without any connected browser for this long is cancelled, e.g. the page was closed
+         */
+        private Duration orphanTimeout = Duration.ofMinutes(2);
+
+        /**
+         * How long a finished request is kept for a browser that reconnects
+         */
+        private Duration keepFinished = Duration.ofMinutes(10);
+
+        /**
+         * The interval of the keep-alive comments, under the idle timeout of the proxies
+         */
+        private Duration heartbeat = Duration.ofSeconds(15);
+
+        public int getCoreThreads() {
+            return coreThreads;
+        }
+
+        public void setCoreThreads(int coreThreads) {
+            this.coreThreads = coreThreads;
+        }
+
+        public int getMaxThreads() {
+            return maxThreads;
+        }
+
+        public void setMaxThreads(int maxThreads) {
+            this.maxThreads = maxThreads;
+        }
+
+        public int getQueueCapacity() {
+            return queueCapacity;
+        }
+
+        public void setQueueCapacity(int queueCapacity) {
+            this.queueCapacity = queueCapacity;
+        }
+
+        public Duration getRequestTimeout() {
+            return requestTimeout;
+        }
+
+        public void setRequestTimeout(Duration requestTimeout) {
+            this.requestTimeout = requestTimeout;
+        }
+
+        public Duration getOrphanTimeout() {
+            return orphanTimeout;
+        }
+
+        public void setOrphanTimeout(Duration orphanTimeout) {
+            this.orphanTimeout = orphanTimeout;
+        }
+
+        public Duration getKeepFinished() {
+            return keepFinished;
+        }
+
+        public void setKeepFinished(Duration keepFinished) {
+            this.keepFinished = keepFinished;
+        }
+
+        public Duration getHeartbeat() {
+            return heartbeat;
+        }
+
+        public void setHeartbeat(Duration heartbeat) {
+            this.heartbeat = heartbeat;
         }
     }
 }

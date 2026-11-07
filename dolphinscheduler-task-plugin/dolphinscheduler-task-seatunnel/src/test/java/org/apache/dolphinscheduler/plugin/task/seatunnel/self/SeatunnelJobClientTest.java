@@ -55,6 +55,19 @@ public class SeatunnelJobClientTest {
             + "2026-10-23 20:27:01,402 INFO  [s.c.s.s.c.ClientExecuteCommand] [main] - Closed SeaTunnel client......\n";
 
     @Test
+    public void testParseEndState() {
+        String reason = SeatunnelJobClient
+                .parseClientExitReason("2026-11-02 10:00:00,000 INFO  [o.a.s.e.c.j.ClientJobProxy    ]"
+                        + " [main] - Job (1165977496017960968) end with state SAVEPOINT_DONE\n");
+        Assertions.assertEquals("SAVEPOINT_DONE", SeatunnelJobClient.parseEndState(reason, 1165977496017960968L));
+        Assertions.assertNull(SeatunnelJobClient.parseEndState(reason, 1L));
+        Assertions.assertEquals("FAILED",
+                SeatunnelJobClient.parseEndState("Job (1) end with state FAILED", 1L));
+        Assertions.assertNull(SeatunnelJobClient.parseEndState("Job (1) end with unknown state, and throw ...", 1L));
+        Assertions.assertNull(SeatunnelJobClient.parseEndState(null, 1L));
+    }
+
+    @Test
     public void testParseJobStatus() {
         Assertions.assertEquals("RUNNING", SeatunnelJobClient.parseJobStatus(JOB_STATUS_OUTPUT));
         Assertions.assertEquals(SeatunnelJobClient.NOT_FOUND,

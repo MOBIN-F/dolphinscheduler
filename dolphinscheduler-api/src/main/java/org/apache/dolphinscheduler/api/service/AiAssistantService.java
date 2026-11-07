@@ -45,6 +45,19 @@ public interface AiAssistantService {
     SseEmitter seatunnelChat(User loginUser, SeatunnelAiChatRequest request);
 
     /**
+     * Resumes a chat request after the connection of the browser dropped: the events after the given one, then the
+     * next ones
+     *
+     * @param after the id of the last event the browser got
+     */
+    SseEmitter resumeSeatunnelChat(User loginUser, String turnId, long after);
+
+    /**
+     * Stops a chat request of the user, nothing when it is not found
+     */
+    void cancelSeatunnelChat(User loginUser, String turnId);
+
+    /**
      * Query the saved conversation of a task, it is shared by the editors of the task.
      */
     AiConversationVO queryConversation(User loginUser, long projectCode, long taskCode, String assistant);

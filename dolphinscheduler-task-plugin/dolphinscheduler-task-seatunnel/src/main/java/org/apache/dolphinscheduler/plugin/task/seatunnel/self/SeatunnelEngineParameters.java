@@ -20,7 +20,6 @@ package org.apache.dolphinscheduler.plugin.task.seatunnel.self;
 import org.apache.dolphinscheduler.plugin.task.seatunnel.DeployModeEnum;
 import org.apache.dolphinscheduler.plugin.task.seatunnel.SeatunnelParameters;
 
-import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
@@ -28,10 +27,20 @@ import lombok.NoArgsConstructor;
 @EqualsAndHashCode(callSuper = true)
 @Data
 @NoArgsConstructor
-@AllArgsConstructor
 public class SeatunnelEngineParameters extends SeatunnelParameters {
 
     private DeployModeEnum deployMode;
 
     private String others;
+
+    /**
+     * Stop the job of the cluster with a savepoint instead of cancelling it when the task is stopped in
+     * DolphinScheduler, the next run of the task restores it
+     */
+    private Boolean stopWithSavepoint;
+
+    public SeatunnelEngineParameters(DeployModeEnum deployMode, String others) {
+        this.deployMode = deployMode;
+        this.others = others;
+    }
 }

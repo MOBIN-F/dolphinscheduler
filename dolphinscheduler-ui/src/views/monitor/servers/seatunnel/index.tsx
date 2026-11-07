@@ -23,6 +23,9 @@ import {
   NGi,
   NGrid,
   NIcon,
+  NInput,
+  NModal,
+  NPopconfirm,
   NProgress,
   NSpace,
   NSpin,
@@ -30,17 +33,63 @@ import {
   NTag,
   NTooltip
 } from 'naive-ui'
-import { SyncOutlined, ExclamationCircleOutlined } from '@vicons/antd'
+import {
+  SyncOutlined,
+  ExclamationCircleOutlined,
+  SaveOutlined
+} from '@vicons/antd'
 import { useI18n } from 'vue-i18n'
 import Result from '@/components/result'
 import { useSeatunnel } from './use-seatunnel'
 import styles from './index.module.scss'
 import type {
   SeatunnelJob,
-  SeatunnelNode
+  SeatunnelNode,
+  SeatunnelRestoreItem,
+  SeatunnelRestoreStatus
 } from '@/service/modules/monitor/types'
 
 const REFRESH_MILLIS = 30000
+
+// A row of the restore dialog: a workflow instance, or a job without one
+interface RestoreRow {
+  key: string
+  workflowInstanceId: number | null
+  workflowInstanceName: string
+  projectName: string
+  tasks: string
+  savepointTime: string
+  statuses: SeatunnelRestoreStatus[]
+  restorable: boolean
+}
+
+const restoreRows = (items: SeatunnelRestoreItem[]): RestoreRow[] => {
+  const rows = new Map<string, RestoreRow>()
+  for (const item of items) {
+    const key = item.workflowInstanceId
+      ? `workflow-${item.workflowInstanceId}`
+      : `job-${item.jobId}`
+    const row = rows.get(key) || {
+      key,
+      workflowInstanceId: item.workflowInstanceId,
+      workflowInstanceName: item.workflowInstanceName || '-',
+      projectName: item.projectName || '-',
+      tasks: '',
+      savepointTime: '',
+      statuses: [],
+      restorable: false
+    }
+    const task = `${item.taskName || item.jobName || '-'} (job ${item.jobId})`
+    row.tasks = row.tasks ? `${row.tasks}, ${task}` : task
+    if (item.savepointTime && item.savepointTime > row.savepointTime) {
+      row.savepointTime = item.savepointTime
+    }
+    if (!row.statuses.includes(item.status)) row.statuses.push(item.status)
+    row.restorable = row.restorable || item.status === 'RESTORABLE'
+    rows.set(key, row)
+  }
+  return Array.from(rows.values())
+}
 
 // The active master first, then the masters, the workers, the offline nodes
 const rank = (node: SeatunnelNode) =>
@@ -50,7 +99,15 @@ const seatunnel = defineComponent({
   name: 'monitor-seatunnel',
   setup() {
     const { t } = useI18n()
-    const { variables, getCluster } = useSeatunnel()
+    const {
+      variables,
+      getCluster,
+      savepointJob,
+      savepointAll,
+      openRestore,
+      closeRestore,
+      restore
+    } = useSeatunnel()
     let timer: ReturnType<typeof setInterval> | undefined
 
     onMounted(() => {
@@ -62,10 +119,39 @@ const seatunnel = defineComponent({
       timer && clearInterval(timer)
     })
 
-    return { t, ...toRefs(variables), getCluster }
+    return {
+      t,
+      ...toRefs(variables),
+      getCluster,
+      savepointJob,
+      savepointAll,
+      openRestore,
+      closeRestore,
+      restore
+    }
   },
   render() {
-    const { t, cluster, loading, getCluster } = this
+    const {
+      t,
+      cluster,
+      loading,
+      getCluster,
+      savepointJob,
+      savepointAll,
+      savepointAllLoading,
+      savepointResults,
+      savepointAllConfirmShow,
+      savepointAllConfirmText,
+      openRestore,
+      closeRestore,
+      restore,
+      restoreShow,
+      restoreLoading,
+      restoreCandidates,
+      restoreSelected,
+      restoreConfirmText,
+      restoreResults
+    } = this
 
     const refreshButton = (
       <NButton size='small' loading={loading} onClick={() => getCluster()}>
@@ -291,8 +377,327 @@ const seatunnel = defineComponent({
         title: t('monitor.seatunnel.committed_count'),
         key: 'committedCount',
         width: 100
+      },
+      {
+        title: t('monitor.seatunnel.operation'),
+        key: 'operation',
+        width: 80,
+        render: (job: SeatunnelJob) => (
+          <NPopconfirm onPositiveClick={() => savepointJob(job)}>
+            {{
+              trigger: () => (
+                <NTooltip>
+                  {{
+                    trigger: () => (
+                      <NButton circle size='small' type='warning'>
+                        {{ icon: () => <NIcon>{h(SaveOutlined)}</NIcon> }}
+                      </NButton>
+                    ),
+                    default: () => t('monitor.seatunnel.savepoint_stop')
+                  }}
+                </NTooltip>
+              ),
+              default: () =>
+                t('monitor.seatunnel.savepoint_stop_confirm', {
+                  name: job.jobName || job.jobId
+                })
+            }}
+          </NPopconfirm>
+        )
       }
     ]
+
+    const failedResults = (savepointResults || []).filter(
+      (result) => !result.success
+    )
+    const succeededCount =
+      (savepointResults || []).length - failedResults.length
+    const closeResults = () => {
+      this.savepointResults = null
+    }
+    // "stop all with savepoint" stops every running job of the cluster: the phrase must be typed first
+    const confirmPhrase = t('monitor.seatunnel.savepoint_stop_all_phrase')
+    const phraseTyped = (savepointAllConfirmText || '').trim() === confirmPhrase
+    const openSavepointAllConfirm = () => {
+      this.savepointAllConfirmText = ''
+      this.savepointAllConfirmShow = true
+    }
+    const closeSavepointAllConfirm = () => {
+      this.savepointAllConfirmShow = false
+      this.savepointAllConfirmText = ''
+    }
+    const confirmSavepointAll = () => {
+      if (!phraseTyped) return false
+      closeSavepointAllConfirm()
+      savepointAll()
+      return true
+    }
+    const savepointAllConfirmModal = (
+      <NModal
+        show={savepointAllConfirmShow}
+        preset='dialog'
+        type='warning'
+        title={t('monitor.seatunnel.savepoint_stop_all')}
+        positiveText={t('monitor.seatunnel.confirm')}
+        negativeText={t('monitor.seatunnel.cancel')}
+        positiveButtonProps={{ disabled: !phraseTyped }}
+        onPositiveClick={confirmSavepointAll}
+        onNegativeClick={closeSavepointAllConfirm}
+        onUpdateShow={(show: boolean) => {
+          if (!show) closeSavepointAllConfirm()
+        }}
+      >
+        {{
+          default: () => (
+            <NSpace vertical>
+              <div style={{ maxWidth: '420px' }}>
+                {t('monitor.seatunnel.savepoint_stop_all_confirm')}
+              </div>
+              <div>
+                {t('monitor.seatunnel.savepoint_stop_all_input_tip', {
+                  phrase: confirmPhrase
+                })}
+              </div>
+              <NInput
+                value={savepointAllConfirmText}
+                onUpdateValue={(value: string) =>
+                  (this.savepointAllConfirmText = value)
+                }
+                placeholder={confirmPhrase}
+                class='input-savepoint-stop-all-confirm'
+                onKeyup={(event: KeyboardEvent) => {
+                  if (event.key === 'Enter') confirmSavepointAll()
+                }}
+              />
+            </NSpace>
+          )
+        }}
+      </NModal>
+    )
+
+    // "restore": the workflow instances of the last "stop all with savepoint" are recovered from the savepoints
+    const restorePhrase = t('monitor.seatunnel.restore_phrase')
+    const rows = restoreRows(restoreCandidates?.items || [])
+    const restoreReady =
+      (restoreConfirmText || '').trim() === restorePhrase &&
+      restoreSelected.length > 0
+    const confirmRestore = () => {
+      if (!restoreReady) return false
+      restore()
+      return true
+    }
+    const restoreColumns = [
+      {
+        type: 'selection' as const,
+        disabled: (row: RestoreRow) => !row.restorable
+      },
+      {
+        title: t('monitor.seatunnel.restore_workflow_instance'),
+        key: 'workflowInstanceName',
+        width: 220,
+        ellipsis: { tooltip: true }
+      },
+      {
+        title: t('monitor.seatunnel.restore_project'),
+        key: 'projectName',
+        width: 120,
+        ellipsis: { tooltip: true }
+      },
+      {
+        title: t('monitor.seatunnel.restore_tasks'),
+        key: 'tasks',
+        ellipsis: { tooltip: true }
+      },
+      {
+        title: t('monitor.seatunnel.restore_savepoint_time'),
+        key: 'savepointTime',
+        width: 170,
+        render: (row: RestoreRow) => row.savepointTime || '-'
+      },
+      {
+        title: t('monitor.seatunnel.restore_status'),
+        key: 'statuses',
+        width: 200,
+        render: (row: RestoreRow) =>
+          h(
+            NSpace,
+            { size: 4 },
+            {
+              default: () =>
+                row.statuses.map((status) =>
+                  h(
+                    NTag,
+                    {
+                      size: 'small',
+                      type: status === 'RESTORABLE' ? 'success' : 'default'
+                    },
+                    {
+                      default: () =>
+                        t(`monitor.seatunnel.restore_status_${status}`)
+                    }
+                  )
+                )
+            }
+          )
+      }
+    ]
+    const restoreModal = (
+      <NModal
+        show={restoreShow}
+        preset='dialog'
+        type='warning'
+        style={{ width: '960px' }}
+        title={t('monitor.seatunnel.restore')}
+        positiveText={t('monitor.seatunnel.confirm')}
+        negativeText={t('monitor.seatunnel.cancel')}
+        positiveButtonProps={{ disabled: !restoreReady }}
+        onPositiveClick={confirmRestore}
+        onNegativeClick={closeRestore}
+        onUpdateShow={(show: boolean) => {
+          if (!show) closeRestore()
+        }}
+      >
+        {{
+          default: () =>
+            restoreLoading && !restoreCandidates ? (
+              <NSpin size='small' />
+            ) : !restoreCandidates?.batchId ? (
+              <span>{t('monitor.seatunnel.restore_no_batch')}</span>
+            ) : (
+              <NSpace vertical>
+                <span>
+                  {t('monitor.seatunnel.restore_batch', {
+                    time: restoreCandidates.batchTime || '-',
+                    operator: restoreCandidates.operatorName || '-'
+                  })}
+                </span>
+                <span style={{ fontSize: '12px', opacity: 0.65 }}>
+                  {t('monitor.seatunnel.restore_tips')}
+                </span>
+                <NDataTable
+                  size='small'
+                  maxHeight={360}
+                  columns={restoreColumns}
+                  data={rows}
+                  rowKey={(row: RestoreRow) =>
+                    row.workflowInstanceId ?? row.key
+                  }
+                  checkedRowKeys={restoreSelected}
+                  onUpdateCheckedRowKeys={(keys: Array<string | number>) =>
+                    (this.restoreSelected = keys.filter(
+                      (key): key is number => typeof key === 'number'
+                    ))
+                  }
+                />
+                <div>
+                  {t('monitor.seatunnel.restore_input_tip', {
+                    phrase: restorePhrase,
+                    count: restoreSelected.length
+                  })}
+                </div>
+                <NInput
+                  value={restoreConfirmText}
+                  onUpdateValue={(value: string) =>
+                    (this.restoreConfirmText = value)
+                  }
+                  placeholder={restorePhrase}
+                  class='input-restore-confirm'
+                  onKeyup={(event: KeyboardEvent) => {
+                    if (event.key === 'Enter') confirmRestore()
+                  }}
+                />
+              </NSpace>
+            )
+        }}
+      </NModal>
+    )
+    const failedRestores = (restoreResults || []).filter(
+      (result) => !result.success
+    )
+    const restoreResultModal = (
+      <NModal
+        show={restoreResults !== null}
+        preset='dialog'
+        type={failedRestores.length ? 'warning' : 'success'}
+        title={t('monitor.seatunnel.restore_result')}
+        positiveText={t('monitor.seatunnel.close')}
+        onPositiveClick={() => (this.restoreResults = null)}
+        onUpdateShow={(show: boolean) => {
+          if (!show) this.restoreResults = null
+        }}
+      >
+        {{
+          default: () =>
+            !failedRestores.length ? (
+              <span>
+                {t('monitor.seatunnel.restore_success', {
+                  count: (restoreResults || []).length
+                })}
+              </span>
+            ) : (
+              <NSpace vertical size={4}>
+                <span>
+                  {t('monitor.seatunnel.restore_partial', {
+                    success:
+                      (restoreResults || []).length - failedRestores.length,
+                    failed: failedRestores.length
+                  })}
+                </span>
+                {failedRestores.map((result) => (
+                  <span>
+                    {`${result.workflowInstanceName || '-'} (${
+                      result.workflowInstanceId
+                    }): ${result.message ?? '-'}`}
+                  </span>
+                ))}
+              </NSpace>
+            )
+        }}
+      </NModal>
+    )
+
+    const savepointResultModal = (
+      <NModal
+        show={savepointResults !== null}
+        preset='dialog'
+        type={failedResults.length ? 'warning' : 'success'}
+        title={t('monitor.seatunnel.savepoint_stop_all_result')}
+        positiveText={t('monitor.seatunnel.close')}
+        onPositiveClick={closeResults}
+        onUpdateShow={(show: boolean) => {
+          if (!show) closeResults()
+        }}
+      >
+        {{
+          default: () =>
+            !savepointResults || !savepointResults.length ? (
+              <span>{t('monitor.seatunnel.savepoint_stop_all_none')}</span>
+            ) : !failedResults.length ? (
+              <span>
+                {t('monitor.seatunnel.savepoint_stop_all_success', {
+                  count: succeededCount
+                })}
+              </span>
+            ) : (
+              <NSpace vertical size={4}>
+                <span>
+                  {t('monitor.seatunnel.savepoint_stop_all_partial', {
+                    success: succeededCount,
+                    failed: failedResults.length
+                  })}
+                </span>
+                {failedResults.map((result) => (
+                  <span>
+                    {`${result.jobName || '-'} (${result.jobId}): ${
+                      result.message ?? '-'
+                    }`}
+                  </span>
+                ))}
+              </NSpace>
+            )
+        }}
+      </NModal>
+    )
 
     return (
       <NSpace vertical size={16}>
@@ -423,14 +828,53 @@ const seatunnel = defineComponent({
         </NCard>
 
         <NCard size='small' title={t('monitor.seatunnel.running_jobs')}>
-          <NDataTable
-            columns={columns}
-            data={cluster.runningJobs}
-            size='small'
-            rowKey={(job: SeatunnelJob) => job.jobId}
-            v-slots={{ empty: () => t('monitor.seatunnel.no_running_jobs') }}
-          />
+          {{
+            'header-extra': () => (
+              <NSpace size={8}>
+                <NButton
+                  size='small'
+                  type='warning'
+                  loading={savepointAllLoading}
+                  disabled={!cluster.runningJobs.length}
+                  class='btn-savepoint-stop-all'
+                  onClick={openSavepointAllConfirm}
+                >
+                  {{
+                    icon: () => <NIcon>{h(SaveOutlined)}</NIcon>,
+                    default: () => t('monitor.seatunnel.savepoint_stop_all')
+                  }}
+                </NButton>
+                <NButton
+                  size='small'
+                  type='primary'
+                  loading={restoreLoading}
+                  class='btn-seatunnel-restore'
+                  onClick={() => openRestore()}
+                >
+                  {{
+                    icon: () => <NIcon>{h(SyncOutlined)}</NIcon>,
+                    default: () => t('monitor.seatunnel.restore')
+                  }}
+                </NButton>
+              </NSpace>
+            ),
+            default: () => (
+              <NDataTable
+                columns={columns}
+                data={cluster.runningJobs}
+                size='small'
+                rowKey={(job: SeatunnelJob) => job.jobId}
+                v-slots={{
+                  empty: () => t('monitor.seatunnel.no_running_jobs')
+                }}
+              />
+            )
+          }}
         </NCard>
+        {savepointAllConfirmModal}
+        {savepointResultModal}
+        {restoreModal}
+        {restoreResultModal}
       </NSpace>
     )
   }

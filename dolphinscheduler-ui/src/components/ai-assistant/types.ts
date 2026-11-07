@@ -114,7 +114,23 @@ interface ChatMessage {
    */
   valid?: boolean
   fixAttempts?: number
+  /**
+   * 'stopped' when stopped by the user, 'connection_lost' when the connection failed and could not be resumed,
+   * otherwise the error message
+   */
   error?: string
+  /**
+   * The failed reply can be sent again, not saved
+   */
+  retryable?: boolean
+  /**
+   * A transient state of a streaming reply shown under it: queued, retrying or continuing
+   */
+  liveStatus?: { status: string; detail: string | null }
+  /**
+   * The attempt of resuming the interrupted stream, shown while reconnecting
+   */
+  reconnecting?: number
   proposal?: Proposal
   proposalState?: ProposalState
   /**

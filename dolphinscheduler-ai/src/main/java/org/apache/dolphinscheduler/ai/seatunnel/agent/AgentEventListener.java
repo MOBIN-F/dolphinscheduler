@@ -32,6 +32,12 @@ public interface AgentEventListener {
     String STATUS_LIST_CONNECTIONS = "list_connections";
     String STATUS_BROWSE = "browse";
     String STATUS_DESCRIBE = "describe";
+    /** The request waits for a free worker */
+    String STATUS_QUEUED = "queued";
+    /** The model call failed before any output, it is retried, the detail tells why */
+    String STATUS_RETRYING = "retrying";
+    /** The reply was cut by the token limit, the model continues it, the detail is the count of continuations */
+    String STATUS_CONTINUING = "continuing";
 
     /**
      * A chunk of the assistant reply.

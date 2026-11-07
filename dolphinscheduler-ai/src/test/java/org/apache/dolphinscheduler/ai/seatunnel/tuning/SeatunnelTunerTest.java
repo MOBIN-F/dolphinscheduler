@@ -100,9 +100,76 @@ public class SeatunnelTunerTest {
     }
 
     @Test
+    public void testDatabricksSourceReadsWithAQuery() {
+        // the job of the user: the schema bronze is dropped by the generic dialect
+        String config = "env { parallelism = 1, job.mode = \"BATCH\" }\n"
+                + "source { Jdbc { url = \"jdbc:databricks://dbc-1.cloud.databricks.com:443/default;transportMode=http;"
+                + "ConnCatalog=dev_corporate;OAuth2Secret=${stconn.dbx.client_secret}\", "
+                + "driver = \"com.databricks.client.jdbc.Driver\", table_path = \"dev_corporate.bronze.ad_daily\" } }\n"
+                + "sink { Console {} }";
+        List<TuningItem> items = tuner.check(config, List.of());
+        TuningItem removed = items.stream().filter(item -> item.option().equals("table_path")).findFirst()
+                .orElseThrow();
+        Assertions.assertTrue(removed.required());
+        Assertions.assertTrue(removed.value().startsWith("removed"));
+        TuningItem query = items.stream().filter(item -> item.option().equals("query")).findFirst().orElseThrow();
+        Assertions.assertEquals("\"SELECT * FROM dev_corporate.bronze.ad_daily\"", query.value());
+        Assertions.assertTrue(query.required());
+        // a Databricks url has no MySQL or PostgreSQL parameter to add
+        Assertions.assertTrue(items.stream().noneMatch(item -> item.option().equals("url")), items.toString());
+
+        // two parts are replaced too
+        Assertions.assertEquals("\"SELECT * FROM bronze.ad_daily\"", tuner.check(config.replace(
+                "dev_corporate.bronze.ad_daily", "bronze.ad_daily"), List.of()).stream()
+                .filter(item -> item.option().equals("query")).findFirst().orElseThrow().value());
+
+        // already a query
+        String withQuery = config.replace("table_path = \"dev_corporate.bronze.ad_daily\"",
+                "query = \"SELECT * FROM dev_corporate.bronze.ad_daily\"");
+        Assertions.assertTrue(tuner.check(withQuery, List.of()).stream()
+                .noneMatch(item -> item.option().equals("query") || item.option().equals("table_path")));
+
+        // the table_path of the other databases is kept
+        String mysql = "env { job.mode = \"BATCH\" }\n"
+                + "source { Jdbc { url = \"jdbc:mysql://m:3306/shop?useCursorFetch=true&zeroDateTimeBehavior="
+                + "convertToNull\", table_path = \"shop.orders\", fetch_size = 10000 } }\nsink { Console {} }";
+        Assertions.assertTrue(tuner.check(mysql, List.of()).stream()
+                .noneMatch(item -> item.option().equals("table_path")));
+    }
+
+    @Test
+    public void testCheckpointTimeoutOfStreamingJobs() {
+        String sink = "\nsink { Console {} }";
+        // the job of the failure: no timeout, the default of the cluster is 60 seconds
+        TuningItem missing = timeout("env { job.mode = \"STREAMING\", checkpoint.interval = 30000 }" + sink);
+        Assertions.assertEquals("300000", missing.value());
+        Assertions.assertTrue(missing.required());
+        Assertions.assertTrue(missing.reason().contains("60 seconds"), missing.reason());
+        // ten intervals
+        Assertions.assertEquals("600000",
+                timeout("env { job.mode = \"STREAMING\", checkpoint.interval = 60000 }" + sink).value());
+        // too short: raised, not required
+        TuningItem shortTimeout = timeout(
+                "env { job.mode = \"STREAMING\", checkpoint.interval = 30000, checkpoint.timeout = 60000 }" + sink);
+        Assertions.assertEquals("300000", shortTimeout.value());
+        Assertions.assertFalse(shortTimeout.required());
+        // a longer timeout of the user is kept
+        Assertions.assertNull(timeout(
+                "env { job.mode = \"STREAMING\", checkpoint.interval = 30000, checkpoint.timeout = 600000 }" + sink));
+        // a batch job keeps the default of the cluster
+        Assertions.assertNull(timeout("env { job.mode = \"BATCH\" }" + sink));
+    }
+
+    private TuningItem timeout(String config) {
+        return tuner.check(config, List.of()).stream().filter(item -> item.option().equals("checkpoint.timeout"))
+                .findFirst().orElse(null);
+    }
+
+    @Test
     public void testTunedStreamingJob() {
-        String config = "env {\n  parallelism = 3\n  job.mode = \"STREAMING\"\n  checkpoint.interval = 30000\n}\n"
-                + "source {\n" + TUNED_KAFKA + "}\nsink {\n" + TUNED_SINK + "}";
+        String config =
+                "env {\n  parallelism = 3\n  job.mode = \"STREAMING\"\n  checkpoint.interval = 30000\n  checkpoint.timeout = 300000\n}\n"
+                        + "source {\n" + TUNED_KAFKA + "}\nsink {\n" + TUNED_SINK + "}";
         Assertions.assertEquals(List.of(), options(config, kafka(3L), sink(true)));
     }
 
@@ -120,15 +187,16 @@ public class SeatunnelTunerTest {
                 "source.Kafka kafka.config.auto.offset.reset = \"latest\"",
                 "sink.Jdbc url = \"jdbc:mysql://db:3306/dw?useSSL=false&rewriteBatchedStatements=true\"",
                 "sink.Jdbc primary_keys = [\"id\"]",
+                "env checkpoint.timeout = 300000",
                 "env parallelism = 1"), options);
         List<TuningItem> items = tuner.check(config, List.of(kafka(1L), sink(true)));
-        Assertions.assertTrue(items.get(4).required() && !items.get(5).required());
+        Assertions.assertTrue(items.get(4).required() && items.get(5).required() && !items.get(6).required());
         Assertions.assertTrue(SeatunnelTuner.describe(items).contains("[required]"));
     }
 
     @Test
     public void testStartChosenByTheUserIsKept() {
-        String config = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000 }\n"
+        String config = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000, checkpoint.timeout = 300000 }\n"
                 + "source { Kafka { bootstrap.servers = \"k1:9092\", topic = orders, "
                 + "consumer.group = \"ds_seatunnel_42\", start_mode = \"earliest\" } }\n"
                 + "sink { Console {} }";
@@ -178,9 +246,11 @@ public class SeatunnelTunerTest {
         String config = "env { job.mode = \"STREAMING\", parallelism = 2 }\n"
                 + "source { Http { url = \"https://api.example.com/v1\", format = json } }\nsink { Console {} }";
         List<TuningItem> items = tuner.check(config, List.of());
-        Assertions.assertEquals(List.of("env checkpoint.interval = 30000", "env parallelism = 1"), items.stream()
-                .map(item -> item.location() + " " + item.option() + " = " + item.value())
-                .collect(Collectors.toList()));
+        Assertions.assertEquals(List.of("env checkpoint.interval = 30000", "env checkpoint.timeout = 300000",
+                "env parallelism = 1"),
+                items.stream()
+                        .map(item -> item.location() + " " + item.option() + " = " + item.value())
+                        .collect(Collectors.toList()));
         // Required without a checkpoint interval
         Assertions.assertTrue(items.get(0).required());
     }
@@ -197,7 +267,7 @@ public class SeatunnelTunerTest {
     public void testSourceKeys() {
         ConnectionSelection newTable = new ConnectionSelection(Role.SINK, MYSQL, List.of(), "dw.orders_new", null,
                 null, List.of());
-        String config = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000 }\n"
+        String config = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000, checkpoint.timeout = 300000 }\n"
                 + "source {\n" + TUNED_KAFKA.replace("id = int", "order_id = string, amount = double") + "}\n"
                 + "sink {\n" + TUNED_SINK.replace("table = \"orders\"", "table = \"orders_new\"")
                         .replace("    primary_keys = [\"id\"]\n", "")
@@ -225,8 +295,10 @@ public class SeatunnelTunerTest {
         Assertions.assertEquals(List.of("sink.Jdbc primary_keys = [\"id\"]"),
                 options(config.replace("orders_new", "orders"), keyedKafka(), sink(true)));
         // A Kafka sink is partitioned by the key
-        String kafkaSink = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000 }\n"
-                + "source {\n" + TUNED_KAFKA + "}\nsink { Kafka { bootstrap.servers = \"k2:9092\", topic = out } }";
+        String kafkaSink =
+                "env { job.mode = \"STREAMING\", checkpoint.interval = 30000, checkpoint.timeout = 300000 }\n"
+                        + "source {\n" + TUNED_KAFKA
+                        + "}\nsink { Kafka { bootstrap.servers = \"k2:9092\", topic = out } }";
         Assertions.assertEquals(List.of("sink.Kafka partition_key_fields = [\"order_id\"]"),
                 options(kafkaSink, keyedKafka()));
     }
@@ -254,27 +326,31 @@ public class SeatunnelTunerTest {
             Assertions.assertTrue(options.contains(expected), expected + " not in " + options);
         }
         // Tuned
-        String tuned = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000, parallelism = 4 }\n"
-                + "source { MySQL-CDC { base-url = \"jdbc:mysql://db:3306/shop\", table-names = [\"shop.orders\"], "
-                + "startup.mode = initial, server-id = \"100112-100127\", server-time-zone = \"Asia/Shanghai\", "
-                + "snapshot.split.size = 50000 } }\n"
-                + sink.replace("table = \"orders_copy\"", "table = \"orders_copy\"\n    primary_keys = [\"id\"]");
+        String tuned =
+                "env { job.mode = \"STREAMING\", checkpoint.interval = 30000, checkpoint.timeout = 300000, parallelism = 4 }\n"
+                        + "source { MySQL-CDC { base-url = \"jdbc:mysql://db:3306/shop\", table-names = [\"shop.orders\"], "
+                        + "startup.mode = initial, server-id = \"100112-100127\", server-time-zone = \"Asia/Shanghai\", "
+                        + "snapshot.split.size = 50000 } }\n"
+                        + sink.replace("table = \"orders_copy\"",
+                                "table = \"orders_copy\"\n    primary_keys = [\"id\"]");
         Assertions.assertEquals(List.of(), options(tuned, cdcSource(CdcSource.Mode.INITIAL)));
         // The changes only start from the latest position
         Assertions.assertTrue(options(tuned, cdcSource(CdcSource.Mode.INCREMENTAL))
                 .contains("source.MySQL-CDC startup.mode = \"latest\""));
         // The existing rows only: a batch job
-        String streamingCopy = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000 }\n"
-                + "source { Jdbc { url = \"" + TUNED_SOURCE_URL + "\", table_path = \"shop.orders\", "
-                + "fetch_size = 10000, parallelism = 4, split.size = 50000 } }\n"
-                + sink.replace("table = \"orders_copy\"", "table = \"orders_copy\"\n    primary_keys = [\"id\"]");
+        String streamingCopy =
+                "env { job.mode = \"STREAMING\", checkpoint.interval = 30000, checkpoint.timeout = 300000 }\n"
+                        + "source { Jdbc { url = \"" + TUNED_SOURCE_URL + "\", table_path = \"shop.orders\", "
+                        + "fetch_size = 10000, parallelism = 4, split.size = 50000 } }\n"
+                        + sink.replace("table = \"orders_copy\"",
+                                "table = \"orders_copy\"\n    primary_keys = [\"id\"]");
         Assertions.assertEquals(List.of("env job.mode = \"BATCH\""),
                 options(streamingCopy, cdcSource(CdcSource.Mode.SNAPSHOT)));
     }
 
     @Test
     public void testPostgresCdcSource() {
-        String config = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000 }\n"
+        String config = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000, checkpoint.timeout = 300000 }\n"
                 + "source { Postgres-CDC { base-url = \"jdbc:postgresql://pg:5432/dw\", "
                 + "table-names = [\"dw.public.orders\"], startup.mode = initial } }\nsink { Console {} }";
         SeatunnelConnection pg = new SeatunnelConnection("pg", "PG", ConnectionType.POSTGRESQL,
@@ -289,7 +365,7 @@ public class SeatunnelTunerTest {
     public void testSchemaChanges() {
         ConnectionSelection source = new ConnectionSelection(Role.SOURCE, MYSQL, List.of("shop.orders"), null, null,
                 null, List.of(), null, new CdcSource(CdcSource.Mode.INITIAL, 7L, "Asia/Shanghai", true));
-        String direct = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000 }\n"
+        String direct = "env { job.mode = \"STREAMING\", checkpoint.interval = 30000, checkpoint.timeout = 300000 }\n"
                 + "source { MySQL-CDC { base-url = \"jdbc:mysql://db:3306/shop\", table-names = [\"shop.orders\"], "
                 + "startup.mode = initial, server-id = \"100112-100127\", server-time-zone = \"Asia/Shanghai\", "
                 + "schema-changes.enabled = true, plugin_output = t } }\n"

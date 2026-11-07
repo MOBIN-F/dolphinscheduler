@@ -94,7 +94,13 @@ export default defineComponent({
     watch(() => {
       const messages = props.session.state.messages
       const last = messages[messages.length - 1]
-      return [messages.length, last?.content, last?.statuses.length]
+      return [
+        messages.length,
+        last?.content,
+        last?.statuses.length,
+        last?.reconnecting,
+        last?.liveStatus?.status
+      ]
     }, scrollToBottom)
 
     const send = () => {
@@ -524,7 +530,22 @@ export default defineComponent({
       }
     }
 
-    const renderMessage = (message: ChatMessage) => {
+    const renderLiveStatus = (message: ChatMessage) => (
+      <div class={styles.statuses}>
+        {'⋯ ' +
+          (message.reconnecting
+            ? t('project.node.ai_status_reconnecting', {
+                n: message.reconnecting
+              })
+            : formatStatus(
+                message.liveStatus!.status,
+                message.liveStatus!.detail
+              ))}
+      </div>
+    )
+
+    const renderMessage = (message: ChatMessage, isLast: boolean) => {
+      const session = props.session
       const classes = [
         styles.message,
         message.role === 'user' ? styles.user : styles.assistant,
@@ -582,11 +603,31 @@ export default defineComponent({
                 )}
             {renderHttpResponses(message)}
             {renderSamples(message)}
+            {message.streaming && (message.reconnecting || message.liveStatus)
+              ? renderLiveStatus(message)
+              : null}
             {message.error && (
               <div class={styles.error}>
                 {message.error === 'stopped'
                   ? t('project.node.ai_stopped')
+                  : message.error === 'connection_lost'
+                  ? t('project.node.ai_error_connection_lost')
                   : t('project.node.ai_error', { message: message.error })}
+                {isLast &&
+                  message.retryable &&
+                  !session.state.sending &&
+                  !session.state.readonly && (
+                    <NButton
+                      text
+                      size='tiny'
+                      type='primary'
+                      class={styles['retry-button']}
+                      disabled={session.state.loading}
+                      onClick={() => session.retry(message.id)}
+                    >
+                      {t('project.node.ai_retry')}
+                    </NButton>
+                  )}
               </div>
             )}
             {renderProposalState(message)}
@@ -617,7 +658,7 @@ export default defineComponent({
             </NDivider>
           )
         }
-        nodes.push(renderMessage(message))
+        nodes.push(renderMessage(message, index === state.messages.length - 1))
       })
       return nodes
     }

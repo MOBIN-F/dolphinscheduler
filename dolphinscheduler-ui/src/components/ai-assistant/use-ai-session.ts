@@ -16,7 +16,8 @@
  */
 
 import { computed, reactive } from 'vue'
-import { postSse } from './sse'
+import { getSse, postJson, postSse, SseResultError } from './sse'
+import type { SseEvent } from './sse'
 import type { SavedMessage } from '@/service/modules/ai/types'
 import type {
   ChatMessage,
@@ -62,6 +63,16 @@ const SAVE_DELAY_MILLIS = 500
 const CREDENTIAL_PLACEHOLDER = /\$\{_CRED_\d+_}/g
 
 /**
+ * Delays before resuming an interrupted stream, one per attempt
+ */
+const RESUME_BACKOFF_MILLIS = [1000, 2000, 4000, 8000]
+
+/**
+ * Transient states of a reply, shown while streaming instead of being listed as progress
+ */
+const LIVE_STATUSES = ['queued', 'retrying', 'continuing']
+
+/**
  * A conversation with the AI assistant: the history is kept in the browser and sent in every request, proposals are
  * accepted or rejected by the user, and every accepted proposal is a checkpoint which can be reverted.
  */
@@ -78,6 +89,8 @@ export function useAiSession(options: AiSessionOptions) {
     restoredUpdateUserName: null as string | null
   })
   let controller: AbortController | null = null
+  // The turn being streamed, used to cancel it on the server
+  let currentTurnId: string | null = null
   let nextId = 1
   let saveTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -221,56 +234,163 @@ export function useAiSession(options: AiSessionOptions) {
     const reply = state.messages[state.messages.length - 1]
     state.sending = true
     controller = new AbortController()
+    const signal = controller.signal
+    let turnId: string | null = null
+    let lastSeq = 0
+    let finished = false
+    let received = false
+
+    const onEvent = ({ event, data, id }: SseEvent) => {
+      if (id !== undefined) {
+        // Replayed by the resume request
+        if (id <= lastSeq) return
+        lastSeq = id
+      }
+      received = true
+      reply.reconnecting = undefined
+      if (event === 'turn') {
+        turnId = data.turnId
+        currentTurnId = turnId
+        return
+      }
+      if (event === 'status' && LIVE_STATUSES.includes(data.status)) {
+        reply.liveStatus = { status: data.status, detail: data.detail }
+        return
+      }
+      // The continuation of the reply arrives as deltas
+      if (event !== 'delta' || reply.liveStatus?.status !== 'continuing') {
+        reply.liveStatus = undefined
+      }
+      applyEvent(reply, event, data)
+      if (event === 'done' || event === 'error') finished = true
+    }
+
+    let failure: any = null
+    let resumed = false
     try {
-      await postSse(
-        options.url,
-        body,
-        ({ event, data }) => {
-          if (event === 'delta') {
-            reply.content = mask(reply.content + data.text)
-          } else if (event === 'status') {
-            reply.statuses.push({ status: data.status, detail: data.detail })
-          } else if (event === 'proposal') {
-            reply.proposal = data as Proposal
-            reply.proposalState = 'pending'
-            state.pendingMessageId = reply.id
-          } else if (event === 'done') {
-            // The final reply without the config, the config is shown in the diff editor
-            reply.content = mask(data.message) || reply.content
-          } else if (event === 'http_response') {
-            reply.httpResponses = [
-              ...(reply.httpResponses || []),
-              data as HttpResponseSample
-            ]
-          } else if (event === 'step') {
-            reply.steps = [...(reply.steps || []), { ...data, details: [] }]
-          } else if (event === 'step_end') {
-            const step = reply.steps?.find((item) => item.id === data.id)
-            if (step) Object.assign(step, data)
-            else reply.steps = [...(reply.steps || []), data]
-          } else if (event === 'sample') {
-            reply.samples = [
-              ...(reply.samples || []),
-              { title: data.title, samples: data.samples || [] }
-            ]
-          } else if (event === 'error') {
-            reply.error = data.message
-          }
-        },
-        controller.signal
-      )
-    } catch (e: any) {
+      await postSse(options.url, body, onEvent, signal)
+    } catch (e) {
+      failure = e
+    }
+    // The connection failed or the stream ended before the turn: resume it from the last received event
+    let attempt = 0
+    while (
+      !finished &&
+      !signal.aborted &&
+      turnId &&
+      !isServerResult(failure) &&
+      attempt < RESUME_BACKOFF_MILLIS.length
+    ) {
+      reply.reconnecting = attempt + 1
+      await wait(RESUME_BACKOFF_MILLIS[attempt], signal)
+      if (signal.aborted) break
+      attempt++
+      resumed = true
+      failure = null
+      received = false
+      try {
+        await getSse(
+          `${options.url}/${turnId}/events?after=${lastSeq}`,
+          onEvent,
+          signal
+        )
+      } catch (e) {
+        failure = e
+      }
+      // Count the attempts again when the resumed stream made progress
+      if (received) attempt = 0
+    }
+
+    if (signal.aborted || failure?.name === 'AbortError') {
+      reply.error = 'stopped'
+      reply.retryable = true
+    } else if (!finished) {
       reply.error =
-        e?.name === 'AbortError' ? 'stopped' : e?.message || String(e)
-    } finally {
-      reply.streaming = false
-      state.sending = false
-      controller = null
-      scheduleSave()
+        resumed || !failure
+          ? 'connection_lost'
+          : failure?.message || String(failure)
+      reply.retryable = true
+    } else if (reply.error) {
+      reply.retryable = true
+    }
+    reply.reconnecting = undefined
+    reply.liveStatus = undefined
+    reply.streaming = false
+    state.sending = false
+    controller = null
+    currentTurnId = null
+    scheduleSave()
+  }
+
+  /**
+   * Send the user message of the given failed reply again, the failed turn is removed.
+   */
+  const retry = (messageId: number) => {
+    const index = state.messages.findIndex(
+      (message) => message.id === messageId
+    )
+    const message = state.messages[index]
+    const userMessage = state.messages[index - 1]
+    if (
+      !message?.error ||
+      index !== state.messages.length - 1 ||
+      userMessage?.role !== 'user' ||
+      userMessage.note ||
+      state.sending ||
+      state.loading ||
+      options.readonly
+    )
+      return
+    if (state.pendingMessageId === message.id) state.pendingMessageId = null
+    state.messages.splice(index - 1, 2)
+    send(userMessage.content)
+  }
+
+  /**
+   * Stop the request and the turn on the server, which goes on when only the connection is closed.
+   */
+  const stop = () => {
+    controller?.abort()
+    if (currentTurnId) {
+      postJson(`${options.url}/${currentTurnId}/cancel`).catch(() => {
+        // The turn ends on the server anyway
+      })
+      currentTurnId = null
     }
   }
 
-  const stop = () => controller?.abort()
+  const applyEvent = (reply: ChatMessage, event: string, data: any) => {
+    if (event === 'delta') {
+      reply.content = mask(reply.content + data.text)
+    } else if (event === 'status') {
+      reply.statuses.push({ status: data.status, detail: data.detail })
+    } else if (event === 'proposal') {
+      reply.proposal = data as Proposal
+      reply.proposalState = 'pending'
+      state.pendingMessageId = reply.id
+    } else if (event === 'done') {
+      // The final reply without the config, the config is shown in the diff editor
+      reply.content = mask(data.message) || reply.content
+    } else if (event === 'http_response') {
+      reply.httpResponses = [
+        ...(reply.httpResponses || []),
+        data as HttpResponseSample
+      ]
+    } else if (event === 'step') {
+      reply.steps = [...(reply.steps || []), { ...data, details: [] }]
+    } else if (event === 'step_end') {
+      const step = reply.steps?.find((item) => item.id === data.id)
+      if (step) Object.assign(step, data)
+      else reply.steps = [...(reply.steps || []), data]
+    } else if (event === 'sample') {
+      reply.samples = [
+        ...(reply.samples || []),
+        { title: data.title, samples: data.samples || [] }
+      ]
+    } else if (event === 'error') {
+      reply.error = data.message
+    }
+  }
 
   /**
    * Add a note of a user action to the conversation, e.g. the selected source was changed. The AI sees it in the
@@ -381,6 +501,7 @@ export function useAiSession(options: AiSessionOptions) {
     pending,
     load,
     send,
+    retry,
     stop,
     addNote,
     scheduleSave,
@@ -394,6 +515,28 @@ export function useAiSession(options: AiSessionOptions) {
 }
 
 export type AiSession = ReturnType<typeof useAiSession>
+
+/**
+ * The server answered with a json Result, e.g. the turn is not found: resuming again does not help
+ */
+function isServerResult(error: any) {
+  return error instanceof SseResultError && error.code !== undefined
+}
+
+/**
+ * Resolves after the given delay, or earlier when the signal is aborted
+ */
+function wait(millis: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, millis)
+    signal.addEventListener('abort', done)
+  })
+}
 
 function mask(text: string) {
   return (text || '').replace(CREDENTIAL_PLACEHOLDER, '******')

@@ -32,4 +32,9 @@ public class WorkflowInstanceRepeatRunningRequest {
 
     private Integer userId;
 
+    /**
+     * Whether the SeaTunnel tasks of the rerun restore their last savepoints
+     */
+    private boolean seatunnelRestore;
+
 }

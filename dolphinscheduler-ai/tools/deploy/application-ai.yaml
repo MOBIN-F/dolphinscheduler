@@ -10,8 +10,22 @@ ai:
     # Leave empty to use the EC2 instance role (recommended) or the AWS_BEARER_TOKEN_BEDROCK environment variable
     access-key-id: ""
     secret-access-key: ""
+    # How long the model may send nothing; a long reply that keeps coming is not cut
     timeout: 120s
-    max-tokens: 8192
+    # How long a model call may take while the model sends something
+    max-call-duration: 15m
+    # A reply cut by this limit is continued automatically, up to 3 times
+    max-tokens: 16384
+  # The chat requests: a request goes on when the browser connection drops, the browser gets the rest when it
+  # reconnects (same api server: enable sticky sessions for /dolphinscheduler/ai/ when there are several)
+  chat:
+    core-threads: 4
+    max-threads: 16
+    queue-capacity: 32
+    request-timeout: 30m
+    orphan-timeout: 2m
+    keep-finished: 10m
+    heartbeat: 15s
   seatunnel:
     # The time zone of the MySQL servers for the temporal values read by MySQL-CDC (server-time-zone)
     cdc-server-time-zone: Asia/Shanghai

@@ -32,6 +32,7 @@ import org.apache.dolphinscheduler.server.master.engine.graph.WorkflowGraphTopol
 import org.apache.dolphinscheduler.server.master.engine.task.execution.TaskExecution;
 import org.apache.dolphinscheduler.server.master.engine.task.execution.TaskExecutionBuilder;
 import org.apache.dolphinscheduler.server.master.engine.task.execution.TaskInstanceFactories;
+import org.apache.dolphinscheduler.server.master.runner.SeatunnelRestoreOption;
 import org.apache.dolphinscheduler.server.master.runner.WorkflowExecuteContext.WorkflowExecuteContextBuilder;
 
 import java.util.ArrayList;
@@ -95,6 +96,16 @@ public class RecoverFailureTaskCommandHandler extends AbstractCommandHandler {
         workflowInstance.setStateWithDesc(WorkflowExecutionStatus.RUNNING_EXECUTION, command.getCommandType().name());
         workflowInstance.setCommandType(command.getCommandType());
         workflowInstance.setHost(masterConfig.getMasterAddress());
+        if (command.getCommandType() == CommandType.START_FAILURE_TASK_PROCESS) {
+            // a new run: the SeaTunnel tasks do not restore the savepoints
+            workflowInstance.setCommandParam(
+                    SeatunnelRestoreOption.withRestore(workflowInstance.getCommandParam(), false));
+        } else if (SeatunnelRestoreOption.isRestore(command.getCommandParam())) {
+            // a recovery of a stopped instance that restores the savepoints, e.g. the restore of the cluster after
+            // its maintenance; else a recovery goes on with the choice of the run
+            workflowInstance.setCommandParam(
+                    SeatunnelRestoreOption.withRestore(workflowInstance.getCommandParam(), true));
+        }
         workflowInstanceDao.updateById(workflowInstance);
 
         workflowExecuteContextBuilder.setWorkflowInstance(workflowInstance);

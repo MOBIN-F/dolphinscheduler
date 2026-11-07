@@ -304,7 +304,8 @@ public class ExecutorController extends BaseController {
     @Operation(summary = "execute", description = "EXECUTE_ACTION_TO_WORKFLOW_INSTANCE_NOTES")
     @Parameters({
             @Parameter(name = "workflowInstanceId", description = "WORKFLOW_INSTANCE_ID", required = true, schema = @Schema(implementation = int.class, example = "100")),
-            @Parameter(name = "executeType", description = "EXECUTE_TYPE", required = true, schema = @Schema(implementation = ExecuteType.class))
+            @Parameter(name = "executeType", description = "EXECUTE_TYPE", required = true, schema = @Schema(implementation = ExecuteType.class)),
+            @Parameter(name = "seatunnelRestore", description = "REPEAT_RUNNING: the SeaTunnel tasks restore their last savepoints", schema = @Schema(implementation = boolean.class, example = "false"))
     })
     @PostMapping(value = "/execute")
     @ResponseStatus(HttpStatus.OK)
@@ -312,8 +313,9 @@ public class ExecutorController extends BaseController {
     @OperatorLog(auditType = AuditType.WORKFLOW_EXECUTE)
     public Result<Void> controlWorkflowInstance(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
                                                 @RequestParam("workflowInstanceId") Integer workflowInstanceId,
-                                                @RequestParam("executeType") ExecuteType executeType) {
-        execService.controlWorkflowInstance(loginUser, workflowInstanceId, executeType);
+                                                @RequestParam("executeType") ExecuteType executeType,
+                                                @RequestParam(value = "seatunnelRestore", required = false, defaultValue = "false") boolean seatunnelRestore) {
+        execService.controlWorkflowInstance(loginUser, workflowInstanceId, executeType, seatunnelRestore);
         return Result.success();
     }
 

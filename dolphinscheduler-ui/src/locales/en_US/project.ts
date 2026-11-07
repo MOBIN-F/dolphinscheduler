@@ -132,6 +132,10 @@ export default {
     complement_data: 'Complement Data',
     startup_parameter: 'Startup Parameter',
     whether_dry_run: 'Whether Dry-Run',
+    seatunnel_savepoint: 'SeaTunnel Savepoint',
+    seatunnel_restore: 'Restore from savepoint',
+    seatunnel_restore_tips:
+      'Only for this run; the tasks without a savepoint start as configured',
     continue: 'Continue',
     end: 'End',
     none_send: 'None',
@@ -323,6 +327,11 @@ export default {
     stream_task: 'Stream Task',
     jump_tip: 'Jump, not open yet!',
     savepoint: 'Savepoint',
+    savepoint_stop: 'Stop with Savepoint',
+    savepoint_stop_confirm:
+      'Stop the job and save a savepoint? Check "Restore from savepoint" when you run or rerun it to restore',
+    savepoint_triggered:
+      'The savepoint has been triggered, the task will turn to stopped once it is done',
     success: 'Success',
     none_send: 'None',
     success_send: 'Success',
@@ -493,6 +502,14 @@ export default {
     main_package: 'Main Package',
     main_package_tips: 'Please enter main package',
     deploy_mode: 'Deploy Mode',
+    stop_with_savepoint: 'Savepoint on Stop',
+    stop_with_savepoint_tips:
+      'When the task or the workflow is stopped in DolphinScheduler, a savepoint of the SeaTunnel job is taken before it stops. Only effective in cluster mode',
+    savepoint_stop: 'Stop with Savepoint',
+    savepoint_stop_confirm:
+      'Stop the job and save a savepoint? Check "Restore from savepoint" when you run or rerun it to restore',
+    savepoint_triggered:
+      'The savepoint has been triggered, the task will turn to stopped once it is done',
     app_name: 'App Name',
     app_name_tips: 'Please enter app name(optional)',
     driver_cores: 'Driver Cores',
@@ -786,6 +803,13 @@ export default {
     ai_picker_type_name: 'A name which is not listed, Enter to add it',
     ai_picker_list_failed: 'Can not be listed, type the name below',
     ai_picker_empty: 'Nothing to choose',
+    ai_picker_sink_hint:
+      'Check a table to write into it; click a database / schema to create a new table in it',
+    ai_picker_no_auto_create:
+      'Databricks can not create the table: create it first, or ask the AI for the CREATE TABLE statement',
+    ai_context_choose_connection_first:
+      'Choose the target connection first; click a database / schema in the picker to create a new table',
+    ai_context_new_table_required: 'Type the new table name',
     ai_picker_new: 'new',
     ai_picker_choose_database:
       'Choose the database of the new table above first',
@@ -864,6 +888,13 @@ export default {
     ai_redo: 'Redo',
     ai_stopped: 'Stopped',
     ai_error: 'Error: {message}',
+    ai_error_connection_lost:
+      'The connection was lost and could not be resumed',
+    ai_retry: 'Retry',
+    ai_status_queued: 'Queued, please wait…',
+    ai_status_retrying: 'The model is busy, retrying…',
+    ai_status_continuing: 'The reply is long, continuing…',
+    ai_status_reconnecting: 'Connection lost, reconnecting (attempt {n})…',
     ai_validation_local: 'Local',
     ai_validation_engine: 'Engine',
     ai_validation_passed: 'passed',

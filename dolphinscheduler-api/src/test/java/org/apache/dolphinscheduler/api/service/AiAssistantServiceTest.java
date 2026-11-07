@@ -30,10 +30,7 @@ import static org.mockito.Mockito.when;
 import org.apache.dolphinscheduler.ai.config.AiProperties;
 import org.apache.dolphinscheduler.ai.schedule.ScheduleAssistant;
 import org.apache.dolphinscheduler.ai.seatunnel.agent.SeatunnelConfigAgent;
-import org.apache.dolphinscheduler.ai.seatunnel.agent.SeatunnelProposal;
 import org.apache.dolphinscheduler.ai.seatunnel.validation.SeatunnelEngineChecker;
-import org.apache.dolphinscheduler.ai.seatunnel.validation.ValidationIssue;
-import org.apache.dolphinscheduler.ai.seatunnel.validation.ValidationResult;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationMessage;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationRequest;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationStep;
@@ -54,7 +51,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Assertions;
@@ -127,30 +123,14 @@ public class AiAssistantServiceTest {
     }
 
     @Test
-    public void testSseEvents() throws Exception {
-        List<SseEmitter.SseEventBuilder> events = new ArrayList<>();
-        SseEmitter emitter = new SseEmitter() {
-
-            @Override
-            public void send(SseEventBuilder builder) {
-                events.add(builder);
-            }
-        };
-        AiAssistantServiceImpl.SseEventListener listener =
-                new AiAssistantServiceImpl.SseEventListener(emitter, new AtomicBoolean(false));
-        listener.onStatus("tool", "get_connector_info");
-        listener.onDelta("hello");
-        listener.onProposal(new SeatunnelProposal("env {}", "explain",
-                ValidationResult.of(ValidationResult.STAGE_LOCAL,
-                        List.of(ValidationIssue.warning("env", "job.mode is not set"))),
-                ValidationResult.skipped(ValidationResult.STAGE_ENGINE, "not configured"), 0));
-        listener.onDone("explain");
-        Assertions.assertEquals(4, events.size());
-        String proposal = text(events.get(2));
-        Assertions.assertTrue(proposal.contains("event:proposal"), proposal);
-        Assertions.assertTrue(proposal.contains("\"valid\":true"), proposal);
-        Assertions.assertTrue(proposal.contains("job.mode is not set"), proposal);
-        Assertions.assertTrue(text(events.get(1)).contains("{\"text\":\"hello\"}"), text(events.get(1)));
+    public void testResumeAndCancelOnlyTheTurnsOfTheUser() {
+        properties.setEnabled(true);
+        assertThrowsServiceException(Status.AI_ASSISTANT_TURN_NOT_FOUND,
+                () -> service.resumeSeatunnelChat(user, "unknown", 0));
+        Assertions.assertDoesNotThrow(() -> service.cancelSeatunnelChat(user, "unknown"));
+        properties.setEnabled(false);
+        assertThrowsServiceException(Status.AI_ASSISTANT_NOT_ENABLED,
+                () -> service.resumeSeatunnelChat(user, "unknown", 0));
     }
 
     private static AiConversationMessage message(String role, String content) {

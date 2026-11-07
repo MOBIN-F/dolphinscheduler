@@ -19,16 +19,23 @@ package org.apache.dolphinscheduler.api.service.seatunnel;
 
 import org.apache.dolphinscheduler.ai.config.AiProperties;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelClusterDTO;
+import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelSavepointResult;
+import org.apache.dolphinscheduler.api.enums.Status;
+import org.apache.dolphinscheduler.api.exceptions.ServiceException;
+import org.apache.dolphinscheduler.common.enums.UserType;
 import org.apache.dolphinscheduler.common.utils.JSONUtils;
+import org.apache.dolphinscheduler.dao.entity.User;
 
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.Reader;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -74,6 +81,11 @@ public class SeatunnelClusterServiceImpl implements SeatunnelClusterService {
 
     private static final int TIMEOUT_MILLIS = 3000;
 
+    /**
+     * How long to wait for the answer of a savepoint, the cluster answers when it is done: the savepoint goes on after
+     */
+    private static final int SAVEPOINT_ANSWER_MILLIS = 15_000;
+
     private static final Pattern CLUSTER_MASTER = Pattern.compile("^cluster_info\\{[^}]*master=\"([^\"]+)\"",
             Pattern.MULTILINE);
 
@@ -88,6 +100,12 @@ public class SeatunnelClusterServiceImpl implements SeatunnelClusterService {
     private final String restUrls;
 
     private volatile SeatunnelClusterDTO cached;
+
+    /**
+     * Records the "stop all with savepoint" for the restore, null in the tests
+     */
+    @Autowired(required = false)
+    private SeatunnelRestoreService restoreService;
 
     @Autowired
     public SeatunnelClusterServiceImpl(AiProperties aiProperties) {
@@ -112,6 +130,143 @@ public class SeatunnelClusterServiceImpl implements SeatunnelClusterService {
             }
             cached = query(ClusterConfig.read(home, restUrls));
             return cached;
+        }
+    }
+
+    @Override
+    public SeatunnelSavepointResult savepoint(User loginUser, String jobId) {
+        checkAdmin(loginUser);
+        if (!StringUtils.isNumeric(jobId)) {
+            throw new ServiceException(Status.SEATUNNEL_SAVEPOINT_ERROR, jobId, "invalid job id");
+        }
+        SeatunnelSavepointResult result = stopWithSavepoint(config(), jobId, null);
+        cached = null;
+        if (!result.isSuccess()) {
+            throw new ServiceException(Status.SEATUNNEL_SAVEPOINT_ERROR, jobId, result.getMessage());
+        }
+        return result;
+    }
+
+    @Override
+    public List<SeatunnelSavepointResult> savepointAll(User loginUser) {
+        checkAdmin(loginUser);
+        ClusterConfig config = config();
+        List<SeatunnelClusterDTO.Job> jobs = null;
+        List<String> failures = new ArrayList<>();
+        for (String url : config.urls) {
+            try {
+                jobs = parseJobs(get(url + "/running-jobs", config.authorization));
+                break;
+            } catch (IOException e) {
+                failures.add(url + " " + e.getMessage());
+            }
+        }
+        if (jobs == null) {
+            throw new ServiceException(Status.SEATUNNEL_SAVEPOINT_ERROR, "*",
+                    "no REST address of the cluster answers: " + String.join("; ", failures));
+        }
+        // before the stop: the tasks of the jobs stop with them
+        List<Integer> taskInstanceIds = restoreService == null ? Collections.emptyList()
+                : restoreService.runningSeatunnelTaskInstances();
+        List<CompletableFuture<SeatunnelSavepointResult>> savepoints = jobs.stream()
+                .filter(job -> StringUtils.isNumeric(job.getJobId()))
+                .map(job -> CompletableFuture.supplyAsync(
+                        () -> stopWithSavepoint(config, job.getJobId(), job.getJobName()), PROBES))
+                .collect(Collectors.toList());
+        List<SeatunnelSavepointResult> results = savepoints.stream().map(CompletableFuture::join)
+                .collect(Collectors.toList());
+        cached = null;
+        log.info("User {} stopped {} jobs of the SeaTunnel cluster with a savepoint: {}", loginUser.getUserName(),
+                results.size(), results);
+        if (restoreService != null) {
+            restoreService.recordBatch(loginUser, taskInstanceIds, results);
+        }
+        return results;
+    }
+
+    private ClusterConfig config() {
+        ClusterConfig config = ClusterConfig.read(home, restUrls);
+        if (config.urls.isEmpty()) {
+            throw new ServiceException(Status.SEATUNNEL_SAVEPOINT_ERROR, "*", config.disabled
+                    ? "http.enable-http is false in seatunnel.yaml of " + home
+                    : "set ai.seatunnel.home (the SeaTunnel of the api server) or ai.seatunnel.rest-urls");
+        }
+        return config;
+    }
+
+    private static void checkAdmin(User loginUser) {
+        if (loginUser == null || loginUser.getUserType() != UserType.ADMIN_USER) {
+            throw new ServiceException(Status.SEATUNNEL_SAVEPOINT_NOT_AUTHORIZED);
+        }
+    }
+
+    /**
+     * Sends the stop to the nodes one after the other until one takes it
+     */
+    static SeatunnelSavepointResult stopWithSavepoint(ClusterConfig config, String jobId, String jobName) {
+        String body = "{\"jobId\":" + jobId + ",\"isStopWithSavePoint\":true}";
+        List<String> failures = new ArrayList<>();
+        for (String url : config.urls) {
+            try {
+                post(url + "/stop-job", body, config.authorization, SAVEPOINT_ANSWER_MILLIS);
+                log.info("Stopped the SeaTunnel job {} with a savepoint through {}", jobId, url);
+                return new SeatunnelSavepointResult(jobId, jobName, true, "savepoint done");
+            } catch (SocketTimeoutException e) {
+                if (e.getMessage() != null && e.getMessage().toLowerCase().contains("read")) {
+                    log.info("Stop the SeaTunnel job {} with a savepoint through {}: it goes on", jobId, url);
+                    return new SeatunnelSavepointResult(jobId, jobName, true, "savepoint in progress");
+                }
+                failures.add(url + " " + e.getMessage());
+            } catch (HttpError e) {
+                // the cluster answered: the next node would answer the same
+                log.warn("Stop the SeaTunnel job {} with a savepoint through {} failed: {}", jobId, url,
+                        e.getMessage());
+                return new SeatunnelSavepointResult(jobId, jobName, false, e.getMessage());
+            } catch (IOException e) {
+                failures.add(url + " " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            }
+        }
+        return new SeatunnelSavepointResult(jobId, jobName, false,
+                "no REST address of the cluster answers: " + String.join("; ", failures));
+    }
+
+    private static void post(String url, String body, String authorization, int readTimeoutMillis) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            connection.setRequestMethod("POST");
+            connection.setConnectTimeout(TIMEOUT_MILLIS);
+            connection.setReadTimeout(readTimeoutMillis);
+            if (authorization != null) {
+                connection.setRequestProperty("Authorization", authorization);
+            }
+            connection.setDoOutput(true);
+            connection.setRequestProperty("Content-Type", "application/json");
+            try (OutputStream out = connection.getOutputStream()) {
+                out.write(body.getBytes(StandardCharsets.UTF_8));
+            }
+            int code = connection.getResponseCode();
+            if (code / 100 != 2) {
+                String error = "";
+                InputStream errorStream = connection.getErrorStream();
+                if (errorStream != null) {
+                    try (InputStream in = errorStream) {
+                        error = IOUtils.toString(in, StandardCharsets.UTF_8);
+                    }
+                }
+                throw new HttpError("HTTP " + code + " " + StringUtils.abbreviate(error, 300));
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    /**
+     * The cluster answered with an error
+     */
+    private static final class HttpError extends IOException {
+
+        HttpError(String message) {
+            super(message);
         }
     }
 

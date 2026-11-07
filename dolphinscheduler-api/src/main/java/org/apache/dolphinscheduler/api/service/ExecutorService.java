@@ -74,6 +74,13 @@ public interface ExecutorService {
     void controlWorkflowInstance(User loginUser, Integer workflowInstanceId, ExecuteType executeType);
 
     /**
+     * @param seatunnelRestore for {@link ExecuteType#REPEAT_RUNNING} and {@link ExecuteType#RECOVER_SUSPENDED_PROCESS}:
+     *                         whether the SeaTunnel tasks of the run restore their last savepoints
+     */
+    void controlWorkflowInstance(User loginUser, Integer workflowInstanceId, ExecuteType executeType,
+                                 boolean seatunnelRestore);
+
+    /**
      * check if the current workflow has sub workflows and all sub workflows are valid
      *
      * @param workflowDefinition

@@ -116,6 +116,50 @@ interface SeatunnelJob {
   committedCount?: number
 }
 
+interface SeatunnelSavepointResult {
+  jobId: string
+  jobName: string
+  success: boolean
+  message: string | null
+}
+
+type SeatunnelRestoreStatus =
+  | 'RESTORABLE'
+  | 'SAVEPOINT_PENDING'
+  | 'NOT_DS_JOB'
+  | 'USED'
+  | 'RUNNING'
+  | 'NOT_STOPPED'
+
+interface SeatunnelRestoreItem {
+  jobId: string
+  jobName: string | null
+  status: SeatunnelRestoreStatus
+  message: string | null
+  taskInstanceId: number | null
+  taskName: string | null
+  workflowInstanceId: number | null
+  workflowInstanceName: string | null
+  workflowInstanceState: string | null
+  projectCode: number | null
+  projectName: string | null
+  savepointTime: string | null
+}
+
+interface SeatunnelRestoreCandidates {
+  batchId: number | null
+  batchTime: string | null
+  operatorName: string | null
+  items: SeatunnelRestoreItem[]
+}
+
+interface SeatunnelRestoreResult {
+  workflowInstanceId: number
+  workflowInstanceName: string | null
+  success: boolean
+  message: string | null
+}
+
 interface SeatunnelCluster {
   configured: boolean
   message?: string
@@ -172,6 +216,11 @@ export {
   SeatunnelCluster,
   SeatunnelNode,
   SeatunnelJob,
+  SeatunnelSavepointResult,
+  SeatunnelRestoreStatus,
+  SeatunnelRestoreItem,
+  SeatunnelRestoreCandidates,
+  SeatunnelRestoreResult,
   KafkaLag,
   KafkaPartitionLag
 }

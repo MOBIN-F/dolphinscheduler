@@ -51,6 +51,11 @@ public final class SeatunnelTuner {
     static final int SPLIT_SIZE = 50_000;
     static final int FETCH_SIZE = 10_000;
     static final long CHECKPOINT_INTERVAL = 30_000L;
+    /**
+     * The least checkpoint timeout of a streaming job, the default of the cluster is 60 seconds
+     */
+    static final long CHECKPOINT_TIMEOUT = 300_000L;
+    static final int CHECKPOINT_TIMEOUT_INTERVALS = 10;
     private static final Pattern PARAMETER = Pattern.compile("\\$\\{[^}]*}");
     private static final String TOKEN = "__ds_param__";
 
@@ -119,6 +124,7 @@ public final class SeatunnelTuner {
                                 + "balances the latency and the load",
                         interval == null));
             }
+            tuneCheckpointTimeout(env, interval, items);
         }
         if (sources.size() == 1) {
             tuneParallelism(sources.get(0), env, connections, items);
@@ -384,6 +390,10 @@ public final class SeatunnelTuner {
     private void tuneJdbcSource(Plugin source, List<TuningItem> items) {
         Config config = source.config();
         String url = string(config, "url");
+        if (url != null && url.toLowerCase(Locale.ROOT).startsWith("jdbc:databricks:")) {
+            tuneDatabricksSource(source, items);
+            return;
+        }
         boolean mysql = isUrl(url, "mysql");
         if (!mysql && !isUrl(url, "postgresql")) {
             return;
@@ -407,6 +417,45 @@ public final class SeatunnelTuner {
         if (fetch == null || fetch <= 0) {
             items.add(new TuningItem(source.location(), "fetch_size", String.valueOf(FETCH_SIZE),
                     "the rows are read by chunks instead of all at once", false));
+        }
+    }
+
+    /**
+     * A checkpoint which does not complete within the timeout fails the whole job, e.g. when the sink is slow for a
+     * while: the default of the cluster (60 seconds) is too short for a job running for days.
+     */
+    private void tuneCheckpointTimeout(Config env, Long interval, List<TuningItem> items) {
+        long effective = interval == null || interval < 10_000L || interval > 60_000L ? CHECKPOINT_INTERVAL : interval;
+        long expected = Math.max(CHECKPOINT_TIMEOUT, CHECKPOINT_TIMEOUT_INTERVALS * effective);
+        Long timeout = number(env, "checkpoint.timeout");
+        if (timeout == null) {
+            items.add(new TuningItem("env", "checkpoint.timeout", String.valueOf(expected),
+                    "a checkpoint not completed within the timeout fails the whole job: the default of the cluster "
+                            + "(60 seconds) is exceeded as soon as the sink is slow for a while (locks, a vacuum, the "
+                            + "network); " + expected / 60_000 + " minutes leave a margin and still fail a stuck job",
+                    true));
+        } else if (timeout < 2 * effective || timeout < 120_000L) {
+            items.add(new TuningItem("env", "checkpoint.timeout", String.valueOf(expected),
+                    "the checkpoint timeout is short for the interval: a slow sink fails the whole job", false));
+        }
+    }
+
+    /**
+     * Databricks is read with the generic JDBC dialect of SeaTunnel 2.3.13, which drops the schema of a table_path:
+     * catalog.schema.table is read as catalog.table and the table is not found. A query is sent as it is.
+     */
+    private void tuneDatabricksSource(Plugin source, List<TuningItem> items) {
+        String tablePath = string(source.config(), "table_path");
+        if (tablePath == null || tablePath.isBlank()) {
+            return;
+        }
+        String reason = "the generic JDBC dialect of SeaTunnel drops the schema of a table_path ("
+                + tablePath + " is read without its schema and the table is not found), a query is sent to "
+                + "Databricks as it is";
+        items.add(new TuningItem(source.location(), "table_path", "removed, replaced by query", reason, true));
+        if (!source.config().hasPath("query")) {
+            items.add(new TuningItem(source.location(), "query", "\"SELECT * FROM " + tablePath.trim() + "\"",
+                    reason + "; the three-part name catalog.schema.table", true));
         }
     }
 

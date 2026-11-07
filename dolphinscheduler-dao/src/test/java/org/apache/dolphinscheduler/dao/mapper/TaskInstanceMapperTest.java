@@ -177,6 +177,39 @@ public class TaskInstanceMapperTest extends BaseDaoTest {
      * test query by task instance id and code
      */
     @Test
+    public void testFindTheLastSavepointOfATask() {
+        TaskInstance savepoint = insertSeatunnel(1001L, "seatunnel-savepoint:7");
+        TaskInstance other = insertSeatunnel(1001L, "seatunnel-job:8");
+        insertSeatunnel(1002L, "seatunnel-savepoint:9");
+
+        TaskInstance last = taskInstanceMapper.findLastTaskInstanceByAppLinkPrefix(1001L, "seatunnel-savepoint:%",
+                null);
+        Assertions.assertEquals(savepoint.getId(), last.getId());
+        Assertions.assertEquals("seatunnel-savepoint:7", last.getAppLink());
+        Assertions.assertNotNull(last.getEndTime());
+        Assertions.assertNull(
+                taskInstanceMapper.findLastTaskInstanceByAppLinkPrefix(1001L, "seatunnel-savepoint:%",
+                        savepoint.getId()));
+        Assertions.assertNull(taskInstanceMapper.findLastTaskInstanceByAppLinkPrefix(1003L, "seatunnel-savepoint:%",
+                null));
+
+        Assertions.assertEquals(1, taskInstanceMapper.countTaskInstanceByAppLink(1001L, "seatunnel-job:8",
+                savepoint.getId()));
+        Assertions.assertEquals(0, taskInstanceMapper.countTaskInstanceByAppLink(1001L, "seatunnel-job:8",
+                other.getId()));
+        Assertions.assertEquals(0, taskInstanceMapper.countTaskInstanceByAppLink(1001L, "seatunnel-job:7",
+                savepoint.getId()));
+    }
+
+    private TaskInstance insertSeatunnel(long taskCode, String appLink) {
+        TaskInstance taskInstance = insertTaskInstance(1, "SEATUNNEL");
+        taskInstance.setTaskCode(taskCode);
+        taskInstance.setAppLink(appLink);
+        taskInstanceMapper.updateById(taskInstance);
+        return taskInstance;
+    }
+
+    @Test
     public void testQueryByInstanceIdAndCode() {
         // insert ProcessInstance
         WorkflowInstance workflowInstance = insertProcessInstance();

@@ -192,7 +192,8 @@ ai:
     access-key-id: ""
     secret-access-key: ""
     timeout: 120s
-    max-tokens: 8192
+    max-call-duration: 15m
+    max-tokens: 16384
   seatunnel:
     # Must match the connector metadata, the built-in metadata is for 2.3.13
     version: 2.3.13

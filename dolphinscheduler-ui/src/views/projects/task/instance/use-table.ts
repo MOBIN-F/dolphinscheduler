@@ -21,14 +21,24 @@ import { useAsyncState } from '@vueuse/core'
 import {
   queryTaskListPaging,
   forceSuccess,
-  downloadLog
+  downloadLog,
+  savePoint
 } from '@/service/modules/task-instances'
-import { NButton, NIcon, NSpace, NTooltip, NSpin, NEllipsis } from 'naive-ui'
+import {
+  NButton,
+  NIcon,
+  NSpace,
+  NTooltip,
+  NSpin,
+  NEllipsis,
+  NPopconfirm
+} from 'naive-ui'
 import ButtonLink from '@/components/button-link'
 import {
   AlignLeftOutlined,
   CheckCircleOutlined,
-  DownloadOutlined
+  DownloadOutlined,
+  SaveOutlined
 } from '@vicons/antd'
 import { format } from 'date-fns'
 import { useRoute, useRouter } from 'vue-router'
@@ -192,7 +202,7 @@ export function useTable() {
       {
         title: t('project.task.operation'),
         key: 'operation',
-        ...COLUMN_WIDTH_CONFIG['operation'](3),
+        ...COLUMN_WIDTH_CONFIG['operation'](4),
         render(row: any) {
           return h(NSpace, null, {
             default: () => [
@@ -272,7 +282,42 @@ export function useTable() {
                     ),
                   default: () => t('project.task.download_log')
                 }
-              )
+              ),
+              ...(isSavepointable(row)
+                ? [
+                    h(
+                      NPopconfirm,
+                      { onPositiveClick: () => handleSavepoint(row) },
+                      {
+                        trigger: () =>
+                          h(
+                            NTooltip,
+                            {},
+                            {
+                              trigger: () =>
+                                h(
+                                  NButton,
+                                  {
+                                    circle: true,
+                                    type: 'warning',
+                                    size: 'small',
+                                    class: 'btn-savepoint-stop'
+                                  },
+                                  {
+                                    icon: () =>
+                                      h(NIcon, null, {
+                                        default: () => h(SaveOutlined)
+                                      })
+                                  }
+                                ),
+                              default: () => t('project.task.savepoint_stop')
+                            }
+                          ),
+                        default: () => t('project.task.savepoint_stop_confirm')
+                      }
+                    )
+                  ]
+                : [])
             ]
           })
         }
@@ -286,6 +331,32 @@ export function useTable() {
   const handleLog = (row: any) => {
     variables.showModalRef = true
     variables.row = row
+  }
+
+  // a running SeaTunnel (Zeta) task can be stopped with a savepoint, its next run restores from it
+  const isSavepointable = (row: any) =>
+    row.taskType === 'SEATUNNEL' && row.state === 'RUNNING_EXECUTION'
+
+  const handleSavepoint = (row: any) => {
+    savePoint(projectCode, row.id).then(() => {
+      window.$message.success(t('project.task.savepoint_triggered'))
+      refreshTableData()
+    })
+  }
+
+  const refreshTableData = () => {
+    getTableData({
+      pageSize: variables.pageSize,
+      pageNo: variables.page,
+      searchVal: variables.searchVal,
+      taskCode: variables.taskCode,
+      workflowInstanceId: variables.workflowInstanceId,
+      host: variables.host,
+      stateType: variables.stateType,
+      datePickerRange: variables.datePickerRange,
+      executorName: variables.executorName,
+      workflowInstanceName: variables.workflowInstanceName
+    })
   }
 
   const handleForcedSuccess = (row: any) => {

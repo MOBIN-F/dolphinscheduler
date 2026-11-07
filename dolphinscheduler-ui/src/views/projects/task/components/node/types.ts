@@ -430,6 +430,7 @@ interface ITaskParams {
   executeMode?: string
   useCustom?: boolean
   runMode?: string
+  stopWithSavepoint?: boolean
   dvcTaskType?: string
   dvcRepository?: string
   dvcVersion?: string

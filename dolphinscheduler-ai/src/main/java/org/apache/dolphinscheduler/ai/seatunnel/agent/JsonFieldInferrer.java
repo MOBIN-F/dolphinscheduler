@@ -274,16 +274,23 @@ public class JsonFieldInferrer {
     }
 
     /**
-     * The array of objects with the most elements, the shallowest one when equal.
+     * The array of objects with the most elements, the shallowest one when equal. Only the outermost arrays: an array
+     * in the objects of another one is a field of these records (e.g. the items of an order, or an array in the
+     * Kafka messages which has more elements than the sampled messages), not the records.
      */
     private Field recordArray() {
-        Field best = null;
+        List<Field> candidates = new ArrayList<>();
         for (Field field : fields.values()) {
             Field element = fields.get(field.path + ELEMENT);
-            if (!field.kinds.contains("array") || element == null || !element.kinds.equals(Set.of("object"))) {
-                continue;
+            if (field.kinds.contains("array") && element != null && element.kinds.equals(Set.of("object"))) {
+                candidates.add(field);
             }
-            if (best == null || field.maxElements > best.maxElements) {
+        }
+        Field best = null;
+        for (Field field : candidates) {
+            boolean nested = candidates.stream()
+                    .anyMatch(other -> other != field && field.path.startsWith(other.path + ELEMENT));
+            if (!nested && (best == null || field.maxElements > best.maxElements)) {
                 best = field;
             }
         }

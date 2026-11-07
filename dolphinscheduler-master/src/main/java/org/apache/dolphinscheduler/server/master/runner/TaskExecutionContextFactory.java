@@ -82,6 +82,9 @@ public class TaskExecutionContextFactory {
     @Autowired
     private SeatunnelConnectionParamResolver seatunnelConnectionParamResolver;
 
+    @Autowired
+    private SeatunnelSavepointParamResolver seatunnelSavepointParamResolver;
+
     public TaskExecutionContext createTaskExecutionContext(TaskExecutionContextCreateRequest request) {
         final TaskInstance taskInstance = request.getTaskInstance();
         final WorkflowInstance workflowInstance = request.getWorkflowInstance();
@@ -182,8 +185,10 @@ public class TaskExecutionContextFactory {
                 project.getName(),
                 workflowDefinition.getName());
         // The secrets of the SeaTunnel connections referenced by the script
-        return seatunnelConnectionParamResolver.resolve(taskInstance.getTaskType(), taskInstance.getTaskParams(),
-                prepareParams);
+        final Map<String, Property> resolved = seatunnelConnectionParamResolver.resolve(taskInstance.getTaskType(),
+                taskInstance.getTaskParams(), prepareParams);
+        // The savepoint of the job of the last run of a SeaTunnel task
+        return seatunnelSavepointParamResolver.resolve(taskInstance, workflowInstance, resolved);
     }
 
     private Optional<String> getEnvironmentConfigFromDB(final TaskInstance taskInstance) {

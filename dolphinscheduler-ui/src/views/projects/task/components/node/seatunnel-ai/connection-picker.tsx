@@ -159,6 +159,15 @@ export default defineComponent({
       props.role === 'SINK' ||
       props.context.typeOf(pending.key)?.type === 'HTTP'
 
+    /**
+     * A sink of a table connection creating its table: a database (or schema) of it is clicked to create the table
+     * in it, its tables are checked to write into one of them
+     */
+    const createsIn = (type: ConnectionTypeDef | undefined) =>
+      props.role === 'SINK' &&
+      type?.objectKind === 'table' &&
+      type?.autoCreateTable !== false
+
     const connection = (key: string | null): SeatunnelConnection | undefined =>
       props.context.state.connections.find((item) => item.connKey === key)
 
@@ -209,6 +218,8 @@ export default defineComponent({
           title: node.name,
           isLeaf: leaf,
           checkboxDisabled: !node.leaf || props.pickDatabase,
+          // A database clicked to create the table in it
+          creates: !node.leaf && level === 1 && createsIn(type),
           level,
           typeDef: type,
           children: leaf ? undefined : children(type, key, node.path, level + 1)
@@ -273,7 +284,7 @@ export default defineComponent({
 
     const selectedKeys = computed(() => {
       if (!pending.key) return []
-      return props.pickDatabase && pending.database
+      return pending.database
         ? [nodeKey(pending.key, pending.database)]
         : [CONNECTION + pending.key]
     })
@@ -306,6 +317,8 @@ export default defineComponent({
       }
       const { key, path } = parseNodeKey(added)
       switchTo(key)
+      // A table is written into: no table is created
+      pending.database = ''
       pending.objects = single()
         ? [path]
         : objects
@@ -319,15 +332,21 @@ export default defineComponent({
       if (!selected) return
       if (selected.startsWith(CONNECTION)) {
         switchTo(selected.substring(CONNECTION.length))
-      } else if (selected.startsWith(NODE) && props.pickDatabase) {
+      } else if (selected.startsWith(NODE)) {
         const { key, path } = parseNodeKey(selected)
+        const type = props.context.typeOf(key)
         // A database or a schema: the first level of a table connection
         if (
-          props.context.typeOf(key)?.objectKind === 'table' &&
-          (cache[key + '|'] || []).some((node) => node.path === path)
+          (props.pickDatabase
+            ? type?.objectKind === 'table'
+            : createsIn(type)) &&
+          (cache[key + '|'] || []).some(
+            (node) => node.path === path && !node.leaf
+          )
         ) {
           switchTo(key)
           pending.database = path
+          pending.objects = []
         }
       }
     }
@@ -414,7 +433,19 @@ export default defineComponent({
         const name = item.newTable.split('.').slice(1).join('.')
         item.newTable = pending.database ? pending.database + '.' + name : ''
         item.objects = []
+      } else if (pending.database) {
+        // A table created in the database: its name is typed next to the picker, kept in the same database
+        const [database, ...rest] = item.newTable.split('.')
+        const name =
+          item.createTable && database === pending.database
+            ? rest.join('.')
+            : ''
+        item.createTable = true
+        item.newTable = pending.database + '.' + name
+        item.objects = []
       } else {
+        item.createTable = false
+        item.newTable = ''
         item.objects = [...pending.objects]
       }
       props.context.scheduleDescribe(role)
@@ -489,11 +520,26 @@ export default defineComponent({
           default: () => failure
         })
       }
-      return h(
+      const label = h(
         'span',
         { title: (option as any).title || undefined },
         String(option.label)
       )
+      if (
+        (option as any).creates &&
+        pending.key &&
+        option.key === nodeKey(pending.key, pending.database)
+      ) {
+        return h('span', { class: styles['creates'] }, [
+          label,
+          h(
+            NTag,
+            { size: 'tiny', type: 'success', bordered: false },
+            { default: () => t('project.node.ai_picker_new') }
+          )
+        ])
+      }
+      return label
     }
 
     const renderPanel = () => {
@@ -521,6 +567,13 @@ export default defineComponent({
           <div class={styles['search-tip']}>
             {t('project.node.ai_picker_search_tip')}
           </div>
+          {props.role === 'SINK' && !props.pickDatabase && (
+            <div class={styles['sink-tip']}>
+              {props.context.typeOf(pending.key)?.autoCreateTable === false
+                ? t('project.node.ai_picker_no_auto_create')
+                : t('project.node.ai_picker_sink_hint')}
+            </div>
+          )}
           <div class={styles.tree}>
             <NTree
               blockLine
@@ -564,6 +617,11 @@ export default defineComponent({
               {props.pickDatabase && pending.database && (
                 <NTag size='small' type='info' bordered={false}>
                   {pending.database}
+                </NTag>
+              )}
+              {!props.pickDatabase && pending.database && (
+                <NTag size='small' type='success' bordered={false}>
+                  {pending.database + ' › ' + t('project.node.ai_picker_new')}
                 </NTag>
               )}
               {!props.pickDatabase &&

@@ -206,20 +206,22 @@ class ConnectionTools {
         }
         String key = connectionNode.path("key").asText("");
         ObjectDescription description;
+        SeatunnelConnection connection;
         StringBuilder text = new StringBuilder();
         if (!key.isEmpty()) {
-            SeatunnelConnection connection = backend.registered(key)
+            connection = backend.registered(key)
                     .orElseThrow(() -> new IllegalArgumentException("Connection " + key + " not found"));
             description = backend.describe(key, object);
             text.append(describedFields(description));
             text.append(connectorBlocks(connection, object, context));
         } else {
-            SeatunnelConnection connection = inline(connectionNode, context);
+            connection = inline(connectionNode, context);
             description = backend.describe(connection, object);
             text.append(describedFields(description));
             text.append("\nThis connection is not registered: write its options in the config, keep the ${_CRED_N_} "
                     + "placeholders of the passwords.");
         }
+        rememberTable(connection, description, object, context);
         long sensitive = description.fields().stream()
                 .filter(field -> field.note() != null && field.note().startsWith("sensitive")).count();
         List<String> fields = description.fields().stream()
@@ -249,6 +251,19 @@ class ConnectionTools {
      * The connector blocks of a registered connection with the references of its secrets, so that the config never
      * needs the passwords.
      */
+    /**
+     * Remembers an existing table that was described, a sink writing it is checked against its structure
+     */
+    private static void rememberTable(SeatunnelConnection connection, ObjectDescription description, String object,
+                                      ToolContext context) {
+        if (description.fields().isEmpty() || !"table".equals(description.format())
+                || !"table".equals(connection.type().objectKind()) || !connection.type().roles().contains(Role.SINK)) {
+            return;
+        }
+        context.describedTables().add(new ConnectionSelection(Role.SINK, connection, List.of(object), null, null,
+                null, List.of(description)));
+    }
+
     private static String connectorBlocks(SeatunnelConnection connection, String object, ToolContext context) {
         StringBuilder text = new StringBuilder();
         for (Role role : connection.type().roles()) {

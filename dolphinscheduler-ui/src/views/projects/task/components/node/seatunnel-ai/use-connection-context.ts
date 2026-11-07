@@ -290,7 +290,11 @@ export function useConnectionContext(
     return {
       connectionKey: item.connectionKey,
       objects: item.createTable ? [] : item.objects,
-      newTable: item.createTable ? item.newTable : undefined,
+      // The name is typed after the choice of the database: "db." is not a table yet
+      newTable:
+        item.createTable && !item.newTable.endsWith('.')
+          ? item.newTable
+          : undefined,
       path: item.path || undefined,
       fileFormat:
         typeOf(item.connectionKey)?.type === 'S3' ? item.fileFormat : undefined,

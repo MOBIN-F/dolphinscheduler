@@ -55,6 +55,7 @@ public class RepeatRunningWorkflowInstanceExecutorDelegate
         final WorkflowInstanceRepeatRunningRequest repeatRunningRequest = WorkflowInstanceRepeatRunningRequest.builder()
                 .workflowInstanceId(workflowInstance.getId())
                 .userId(workflowInstanceControlRequest.executeUser.getId())
+                .seatunnelRestore(workflowInstanceControlRequest.seatunnelRestore)
                 .build();
 
         final WorkflowInstanceRepeatRunningResponse repeatRunningResponse = Clients
@@ -77,6 +78,8 @@ public class RepeatRunningWorkflowInstanceExecutorDelegate
 
         private User executeUser;
 
+        private boolean seatunnelRestore;
+
         public RepeatRunningWorkflowInstanceOperation(RepeatRunningWorkflowInstanceExecutorDelegate repeatRunningWorkflowInstanceExecutorDelegate) {
             this.repeatRunningWorkflowInstanceExecutorDelegate = repeatRunningWorkflowInstanceExecutorDelegate;
         }
@@ -88,6 +91,14 @@ public class RepeatRunningWorkflowInstanceExecutorDelegate
 
         public RepeatRunningWorkflowInstanceOperation byUser(User executeUser) {
             this.executeUser = executeUser;
+            return this;
+        }
+
+        /**
+         * Whether the SeaTunnel tasks of the rerun restore their last savepoints
+         */
+        public RepeatRunningWorkflowInstanceOperation seatunnelRestore(boolean seatunnelRestore) {
+            this.seatunnelRestore = seatunnelRestore;
             return this;
         }
 

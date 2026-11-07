@@ -174,6 +174,7 @@ export interface IWorkflowTaskInstance {
   id: number
   taskCode: number
   taskType: string
+  state?: string
 }
 
 export { TaskType }

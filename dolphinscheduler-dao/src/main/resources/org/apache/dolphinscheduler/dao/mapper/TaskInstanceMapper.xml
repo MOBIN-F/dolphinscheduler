@@ -268,6 +268,40 @@
         order by end_time desc limit 1
     </select>
 
+    <select id="findLastTaskInstanceByAppLinkPrefix" resultType="org.apache.dolphinscheduler.dao.entity.TaskInstance">
+        select id, task_code, task_type, state, app_link, start_time, end_time
+        from t_ds_task_instance
+        where task_code = #{taskCode}
+        and app_link like #{appLinkPattern}
+        <if test="beforeId != null">
+            and id &lt; #{beforeId}
+        </if>
+        order by id desc limit 1
+    </select>
+
+    <select id="findRunningTaskInstanceIdsByTaskType" resultType="java.lang.Integer">
+        select id
+        from t_ds_task_instance
+        where task_type = #{taskType}
+        and state = 1
+    </select>
+
+    <select id="countActiveTaskInstanceAfter" resultType="java.lang.Integer">
+        select count(1)
+        from t_ds_task_instance
+        where task_code = #{taskCode}
+        and id &gt; #{afterId}
+        and state in (0, 1, 8, 12, 17)
+    </select>
+
+    <select id="countTaskInstanceByAppLink" resultType="java.lang.Integer">
+        select count(1)
+        from t_ds_task_instance
+        where task_code = #{taskCode}
+        and app_link = #{appLink}
+        and id &gt; #{afterId}
+    </select>
+
     <delete id="updateTaskInstanceState">
         update t_ds_task_instance
         set state = #{targetState}

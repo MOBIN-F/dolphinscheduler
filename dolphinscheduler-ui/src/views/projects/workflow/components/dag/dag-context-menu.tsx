@@ -39,6 +39,10 @@ const props = {
     type: Boolean as PropType<boolean>,
     default: false
   },
+  savepointDisplay: {
+    type: Boolean as PropType<boolean>,
+    default: false
+  },
   taskInstance: {
     type: Object as PropType<IWorkflowTaskInstance>,
     require: true
@@ -76,6 +80,7 @@ export default defineComponent({
     'copyTask',
     'removeTasks',
     'executeTask',
+    'savepoint',
     'removeTaskInstanceCache'
   ],
   setup(props, ctx) {
@@ -104,6 +109,12 @@ export default defineComponent({
     const handleViewLog = () => {
       if (props.taskInstance) {
         ctx.emit('viewLog', props.taskInstance.id, props.taskInstance.taskType)
+      }
+    }
+
+    const handleSavepoint = () => {
+      if (props.taskInstance) {
+        ctx.emit('savepoint', props.taskInstance.id)
       }
     }
 
@@ -172,6 +183,7 @@ export default defineComponent({
       handleCopy,
       handleDelete,
       handleViewLog,
+      handleSavepoint,
       handleExecuteTaskOnly,
       handleExecuteTaskPOST,
       handleExecuteTaskPRE
@@ -226,6 +238,16 @@ export default defineComponent({
               </NButton>
             </>
           )}
+          {this.savepointDisplay &&
+            this.taskInstance?.taskType === 'SEATUNNEL' &&
+            this.taskInstance?.state === 'RUNNING_EXECUTION' && (
+              <NButton
+                class={`${styles['menu-item']}`}
+                onClick={this.handleSavepoint}
+              >
+                {t('project.node.savepoint_stop')}
+              </NButton>
+            )}
           {this.executeTaskDisplay && (
             <>
               <NButton

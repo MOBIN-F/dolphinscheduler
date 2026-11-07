@@ -14,7 +14,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { computed, ref } from 'vue'
+import { computed, defineComponent, h, ref } from 'vue'
+import { NSpace, NSwitch } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { useDeployMode, useResources, useCustomParams } from '.'
 import type { IJsonItem } from '../types'
@@ -32,6 +33,9 @@ export function useSeaTunnel(model: { [field: string]: any }): IJsonItem[] {
     model.startupScript === 'seatunnel.sh'
       ? 24
       : 0
+  )
+  const zetaSpan = computed(() =>
+    model.startupScript === 'seatunnel.sh' ? 24 : 0
   )
   const masterSpan = computed(() =>
     model.startupScript.includes('spark') && model.deployMode !== 'local'
@@ -102,6 +106,41 @@ export function useSeaTunnel(model: { [field: string]: any }): IJsonItem[] {
 
     // SeaTunnel spark parameter
     useDeployMode(deployModeSpan, showClient, ref(true), showLocal),
+
+    // SeaTunnel Zeta engine: stop the job with a savepoint when stopped in DS
+    {
+      type: 'custom',
+      field: 'stopWithSavepoint',
+      name: t('project.node.stop_with_savepoint'),
+      span: zetaSpan,
+      widget: h(
+        defineComponent({
+          setup() {
+            return () =>
+              h(
+                NSpace,
+                { vertical: true, size: 4 },
+                {
+                  default: () => [
+                    h(NSwitch, {
+                      value: !!model.stopWithSavepoint,
+                      'onUpdate:value': (value: boolean) =>
+                        void (model.stopWithSavepoint = value)
+                    }),
+                    h(
+                      'span',
+                      {
+                        style: { fontSize: '12px', opacity: 0.65 }
+                      },
+                      t('project.node.stop_with_savepoint_tips')
+                    )
+                  ]
+                }
+              )
+          }
+        })
+      )
+    },
     {
       type: 'select',
       field: 'master',

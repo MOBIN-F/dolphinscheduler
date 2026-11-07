@@ -32,4 +32,9 @@ public class WorkflowInstanceRecoverSuspendTasksRequest {
 
     private Integer userId;
 
+    /**
+     * Whether the SeaTunnel tasks of the recovery restore their last savepoints
+     */
+    private boolean seatunnelRestore;
+
 }

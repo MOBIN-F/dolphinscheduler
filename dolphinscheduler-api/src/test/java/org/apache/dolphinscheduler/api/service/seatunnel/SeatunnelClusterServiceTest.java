@@ -18,6 +18,13 @@
 package org.apache.dolphinscheduler.api.service.seatunnel;
 
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelClusterDTO;
+import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelSavepointResult;
+import org.apache.dolphinscheduler.api.enums.Status;
+import org.apache.dolphinscheduler.api.exceptions.ServiceException;
+import org.apache.dolphinscheduler.common.enums.UserType;
+import org.apache.dolphinscheduler.dao.entity.User;
+
+import org.apache.commons.io.IOUtils;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -28,6 +35,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -73,6 +82,8 @@ public class SeatunnelClusterServiceTest {
 
     private String nodes = NODES;
 
+    private final List<String> stops = new CopyOnWriteArrayList<>();
+
     @BeforeEach
     public void setUp() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -84,6 +95,20 @@ public class SeatunnelClusterServiceTest {
         server.createContext("/system-monitoring-information", exchange -> respond(exchange, nodes));
         server.createContext("/running-jobs", exchange -> respond(exchange, JOBS));
         server.createContext("/metrics", exchange -> respond(exchange, METRICS));
+        server.createContext("/stop-job", exchange -> {
+            String body = IOUtils.toString(exchange.getRequestBody(), StandardCharsets.UTF_8);
+            stops.add(body);
+            if (body.contains("\"jobId\":1,")) {
+                byte[] error = "{\"status\":\"fail\",\"message\":\"job 1 is not running\"}"
+                        .getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(400, error.length);
+                try (OutputStream out = exchange.getResponseBody()) {
+                    out.write(error);
+                }
+                return;
+            }
+            respond(exchange, "{\"jobId\":\"1166225544052736003\"}");
+        });
         server.start();
         Path config = Files.createDirectories(home.resolve("config"));
         write(config.resolve("hazelcast-client.yaml"), "hazelcast-client:\n  network:\n    cluster-members:\n"
@@ -115,6 +140,50 @@ public class SeatunnelClusterServiceTest {
 
     private String url() {
         return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    @Test
+    public void testStopAJobWithASavepoint() {
+        SeatunnelClusterServiceImpl service = new SeatunnelClusterServiceImpl(home.toString(), "");
+        SeatunnelSavepointResult result = service.savepoint(admin(), "1166225544052736003");
+        Assertions.assertTrue(result.isSuccess());
+        Assertions.assertEquals(Collections.singletonList(
+                "{\"jobId\":1166225544052736003,\"isStopWithSavePoint\":true}"), stops);
+
+        ServiceException refused =
+                Assertions.assertThrows(ServiceException.class, () -> service.savepoint(admin(), "1"));
+        Assertions.assertEquals(Status.SEATUNNEL_SAVEPOINT_ERROR.getCode(), refused.getCode());
+        Assertions.assertTrue(refused.getMessage().contains("job 1 is not running"), refused.getMessage());
+
+        Assertions.assertThrows(ServiceException.class, () -> service.savepoint(admin(), "1;rm"));
+        User user = admin();
+        user.setUserType(UserType.GENERAL_USER);
+        ServiceException denied = Assertions.assertThrows(ServiceException.class,
+                () -> service.savepoint(user, "1166225544052736003"));
+        Assertions.assertEquals(Status.SEATUNNEL_SAVEPOINT_NOT_AUTHORIZED.getCode(), denied.getCode());
+        Assertions.assertEquals(2, stops.size());
+    }
+
+    @Test
+    public void testStopAllTheRunningJobsWithASavepoint() {
+        // the first node is down, the next one answers
+        SeatunnelClusterServiceImpl service =
+                new SeatunnelClusterServiceImpl(null, "http://127.0.0.1:1," + url());
+        List<SeatunnelSavepointResult> results = service.savepointAll(admin());
+        Assertions.assertEquals(1, results.size());
+        Assertions.assertEquals("1166225544052736003", results.get(0).getJobId());
+        Assertions.assertEquals("orders", results.get(0).getJobName());
+        Assertions.assertTrue(results.get(0).isSuccess(), results.get(0).getMessage());
+
+        Assertions.assertThrows(ServiceException.class,
+                () -> new SeatunnelClusterServiceImpl(null, "").savepointAll(admin()));
+    }
+
+    private static User admin() {
+        User user = new User();
+        user.setUserName("admin");
+        user.setUserType(UserType.ADMIN_USER);
+        return user;
     }
 
     @Test

@@ -174,6 +174,27 @@ public class TaskInstanceDaoImpl extends BaseDao<TaskInstance, TaskInstanceMappe
     }
 
     @Override
+    public TaskInstance queryLastTaskInstanceByAppLinkPrefix(long taskCode, String appLinkPrefix, Integer beforeId) {
+        // the prefixes are constants of the code, no wildcard of LIKE in them
+        return mybatisMapper.findLastTaskInstanceByAppLinkPrefix(taskCode, appLinkPrefix + "%", beforeId);
+    }
+
+    @Override
+    public List<Integer> queryRunningTaskInstanceIds(String taskType) {
+        return mybatisMapper.findRunningTaskInstanceIdsByTaskType(taskType);
+    }
+
+    @Override
+    public boolean existsActiveTaskInstanceAfter(long taskCode, int afterId) {
+        return mybatisMapper.countActiveTaskInstanceAfter(taskCode, afterId) > 0;
+    }
+
+    @Override
+    public boolean existsTaskInstanceByAppLinkAfter(long taskCode, String appLink, int afterId) {
+        return mybatisMapper.countTaskInstanceByAppLink(taskCode, appLink, afterId) > 0;
+    }
+
+    @Override
     public TaskInstance queryLastTaskInstanceIntervalInWorkflowInstance(Integer workflowInstanceId, long depTaskCode) {
         return mybatisMapper.findLastTaskInstance(workflowInstanceId, depTaskCode);
     }

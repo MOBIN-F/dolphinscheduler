@@ -137,6 +137,32 @@ public interface TaskInstanceMapper extends BaseMapper<TaskInstance> {
     TaskInstance findLastTaskInstance(@Param("workflowInstanceId") Integer workflowInstanceId,
                                       @Param("taskCode") long depTaskCode);
 
+    /**
+     * @param appLinkPattern a LIKE pattern of the app link, e.g. {@code seatunnel-savepoint:%}
+     * @return the id, task code, type, state, app link, start and end time of the last task instance of the task, of
+     * any workflow instance, whose app link matches, created before the task instance beforeId when it is not null
+     */
+    TaskInstance findLastTaskInstanceByAppLinkPrefix(@Param("taskCode") long taskCode,
+                                                     @Param("appLinkPattern") String appLinkPattern,
+                                                     @Param("beforeId") Integer beforeId);
+
+    /**
+     * @return the ids of the running task instances of the type
+     */
+    List<Integer> findRunningTaskInstanceIdsByTaskType(@Param("taskType") String taskType);
+
+    /**
+     * @return how many task instances of the task, created after the task instance afterId, are not finished:
+     * submitted, running, waiting for a fault tolerance, delayed or dispatched
+     */
+    int countActiveTaskInstanceAfter(@Param("taskCode") long taskCode, @Param("afterId") int afterId);
+
+    /**
+     * @return how many task instances of the task, created after the task instance afterId, have the app link
+     */
+    int countTaskInstanceByAppLink(@Param("taskCode") long taskCode, @Param("appLink") String appLink,
+                                   @Param("afterId") int afterId);
+
     void updateTaskInstanceState(@Param("taskInstanceId") Integer taskInstanceId,
                                  @Param("originState") int originState,
                                  @Param("targetState") int targetState);

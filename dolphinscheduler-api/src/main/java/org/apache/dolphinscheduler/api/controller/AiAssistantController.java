@@ -29,10 +29,13 @@ import org.apache.dolphinscheduler.dao.entity.User;
 
 import java.util.Map;
 
+import javax.servlet.http.HttpServletResponse;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
@@ -74,8 +77,46 @@ public class AiAssistantController extends BaseController {
     @Operation(summary = "seatunnelAiChat", description = "SEATUNNEL_AI_CHAT_NOTES")
     @PostMapping(value = "/seatunnel/chat", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter seatunnelChat(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
-                                    @RequestBody SeatunnelAiChatRequest request) {
-        return aiAssistantService.seatunnelChat(loginUser, request);
+                                    @RequestBody SeatunnelAiChatRequest request,
+                                    @Parameter(hidden = true) HttpServletResponse response) {
+        SseEmitter emitter = aiAssistantService.seatunnelChat(loginUser, request);
+        noProxyBuffering(response);
+        return emitter;
+    }
+
+    /**
+     * Resume a chat request after the connection dropped: the events after the given one, then the next ones.
+     */
+    @Operation(summary = "resumeSeatunnelAiChat", description = "RESUME_SEATUNNEL_AI_CHAT_NOTES")
+    @GetMapping(value = "/seatunnel/chat/{turnId}/events")
+    public SseEmitter resumeSeatunnelChat(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+                                          @PathVariable("turnId") String turnId,
+                                          @RequestParam(value = "after", required = false, defaultValue = "0") long after,
+                                          @Parameter(hidden = true) HttpServletResponse response) {
+        SseEmitter emitter = aiAssistantService.resumeSeatunnelChat(loginUser, turnId, after);
+        noProxyBuffering(response);
+        return emitter;
+    }
+
+    /**
+     * Stop a chat request, it goes on when only the connection drops.
+     */
+    @Operation(summary = "cancelSeatunnelAiChat", description = "CANCEL_SEATUNNEL_AI_CHAT_NOTES")
+    @PostMapping(value = "/seatunnel/chat/{turnId}/cancel")
+    public Result<Void> cancelSeatunnelChat(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+                                            @PathVariable("turnId") String turnId) {
+        aiAssistantService.cancelSeatunnelChat(loginUser, turnId);
+        return Result.success();
+    }
+
+    /**
+     * nginx buffers the responses by default, the events would arrive late or all at once
+     */
+    private static void noProxyBuffering(HttpServletResponse response) {
+        if (response != null) {
+            response.setHeader("X-Accel-Buffering", "no");
+            response.setHeader("Cache-Control", "no-cache");
+        }
     }
 
     /**

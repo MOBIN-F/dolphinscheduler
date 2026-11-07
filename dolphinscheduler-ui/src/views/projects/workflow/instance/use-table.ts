@@ -195,12 +195,13 @@ export function useTable() {
         render: (_row: IWorkflowInstance, index: number) =>
           h(TableAction, {
             row: _row,
-            onReRun: () =>
+            onReRun: (seatunnelRestore: boolean) =>
               _countDownFn({
                 index,
                 workflowInstanceId: _row.id,
                 executeType: 'REPEAT_RUNNING',
-                buttonType: 'run'
+                buttonType: 'run',
+                seatunnelRestore
               }),
             onReStore: () =>
               _countDownFn({

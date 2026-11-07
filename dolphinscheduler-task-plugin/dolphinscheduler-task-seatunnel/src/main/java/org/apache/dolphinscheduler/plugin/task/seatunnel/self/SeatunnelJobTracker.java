@@ -74,6 +74,11 @@ public class SeatunnelJobTracker {
      */
     private String lastRestFailure;
 
+    /**
+     * The status the tracked job ended with, null when it did not end while it was tracked
+     */
+    private volatile String endStatus;
+
     public SeatunnelJobTracker(SeatunnelRestClient restClient, SeatunnelJobClient jobClient,
                                BooleanSupplier cancelled) {
         this.restClient = restClient;
@@ -90,6 +95,7 @@ public class SeatunnelJobTracker {
      * @return the exit code of the task
      */
     public int track(long jobId, int clientExitCode, String clientReason) throws InterruptedException {
+        endStatus = null;
         SeatunnelRestClient.JobInfo info = query(jobId);
         if (info == null) {
             log.error("SeaTunnel 客户端异常退出，且连续 {} 分钟无法从集群查到作业 {} 的状态，任务按失败处理。作业可能仍在集群中运行，"
@@ -103,7 +109,7 @@ public class SeatunnelJobTracker {
         if (SeatunnelJobClient.isEnded(info.getStatus())) {
             log.info("SeaTunnel 集群中作业 {} 的状态为 {}", jobId, info.getStatus());
             logSummary(info);
-            return "FINISHED".equals(info.getStatus()) ? EXIT_CODE_SUCCESS : clientExitCode;
+            return ended(info.getStatus(), clientExitCode);
         }
         log.warn("SeaTunnel 客户端已退出{}，但集群中作业 {} 仍在运行（状态 {}），可能发生了 master 切换。"
                 + "已由 DolphinScheduler 接管，每 {}s 输出一次作业进度，作业结束后按结果设置任务状态",
@@ -138,7 +144,7 @@ public class SeatunnelJobTracker {
             }
             if (SeatunnelJobClient.isEnded(current.getStatus())) {
                 logSummary(current);
-                return "FINISHED".equals(current.getStatus()) ? EXIT_CODE_SUCCESS : EXIT_CODE_FAILURE;
+                return ended(current.getStatus(), EXIT_CODE_FAILURE);
             }
             long now = System.currentTimeMillis();
             if (now - progressAt >= progressIntervalMillis) {
@@ -152,6 +158,24 @@ public class SeatunnelJobTracker {
             }
         }
         return EXIT_CODE_KILL;
+    }
+
+    /**
+     * @return the exit code of the task for a job that ended: a job stopped with a savepoint is stopped
+     */
+    private int ended(String status, int failureExitCode) {
+        endStatus = status;
+        if ("FINISHED".equals(status)) {
+            return EXIT_CODE_SUCCESS;
+        }
+        return SeatunnelJobClient.SAVEPOINT_DONE.equals(status) ? EXIT_CODE_KILL : failureExitCode;
+    }
+
+    /**
+     * @return the status the job ended with while it was tracked, null when it did not end
+     */
+    public String getEndStatus() {
+        return endStatus;
     }
 
     /**

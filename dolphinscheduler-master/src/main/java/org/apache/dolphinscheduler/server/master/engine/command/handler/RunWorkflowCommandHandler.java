@@ -34,6 +34,7 @@ import org.apache.dolphinscheduler.server.master.engine.graph.WorkflowExecutionG
 import org.apache.dolphinscheduler.server.master.engine.graph.WorkflowGraphTopologyLogicalVisitor;
 import org.apache.dolphinscheduler.server.master.engine.task.execution.TaskExecution;
 import org.apache.dolphinscheduler.server.master.engine.task.execution.TaskExecutionBuilder;
+import org.apache.dolphinscheduler.server.master.runner.SeatunnelRestoreOption;
 import org.apache.dolphinscheduler.server.master.runner.WorkflowExecuteContext.WorkflowExecuteContextBuilder;
 
 import org.apache.commons.collections4.CollectionUtils;
@@ -72,6 +73,8 @@ public class RunWorkflowCommandHandler extends AbstractCommandHandler {
     protected void assembleWorkflowInstance(final WorkflowExecuteContextBuilder workflowExecuteContextBuilder) {
         final WorkflowDefinition workflowDefinition = workflowExecuteContextBuilder.getWorkflowDefinition();
         final Command command = workflowExecuteContextBuilder.getCommand();
+        // "restore from savepoint" of the SeaTunnel tasks is only for this run, not a parameter of the instance
+        command.setCommandParam(SeatunnelRestoreOption.normalizeStart(command.getCommandParam()));
         final WorkflowInstance workflowInstance = workflowInstanceDao.queryById(command.getWorkflowInstanceId());
         workflowInstance.setStateWithDesc(WorkflowExecutionStatus.RUNNING_EXECUTION, command.getCommandType().name());
         workflowInstance.setHost(masterConfig.getMasterAddress());

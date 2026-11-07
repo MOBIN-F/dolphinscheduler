@@ -18,6 +18,10 @@
 package org.apache.dolphinscheduler.api.service.seatunnel;
 
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelClusterDTO;
+import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelSavepointResult;
+import org.apache.dolphinscheduler.dao.entity.User;
+
+import java.util.List;
 
 /**
  * The health of the SeaTunnel Zeta cluster, for the monitor.
@@ -28,4 +32,21 @@ public interface SeatunnelClusterService {
      * @return the overview, the nodes and the running jobs of the cluster, at most a few seconds old
      */
     SeatunnelClusterDTO cluster();
+
+    /**
+     * Stops a job of the cluster with a savepoint: a DolphinScheduler task that runs it ends as stopped, its next run
+     * restores the job. Only for the administrator.
+     *
+     * @return the result, the savepoint may still go on when the cluster did not answer in time
+     * @throws org.apache.dolphinscheduler.api.exceptions.ServiceException when the cluster refused it
+     */
+    SeatunnelSavepointResult savepoint(User loginUser, String jobId);
+
+    /**
+     * Stops all the running jobs of the cluster with a savepoint, e.g. before the cluster is maintained. Only for the
+     * administrator.
+     *
+     * @return the result of each job
+     */
+    List<SeatunnelSavepointResult> savepointAll(User loginUser);
 }

@@ -131,6 +131,10 @@ export default {
     complement_data: '补数',
     startup_parameter: '启动参数',
     whether_dry_run: '是否空跑',
+    seatunnel_savepoint: 'SeaTunnel Savepoint',
+    seatunnel_restore: '从 savepoint 恢复',
+    seatunnel_restore_tips:
+      '仅对本次运行有效；没有 savepoint 的任务按任务配置启动',
     continue: '继续',
     end: '结束',
     none_send: '都不发',
@@ -316,6 +320,10 @@ export default {
     stream_task: '实时任务',
     jump_tip: '跳转，暂未开放!',
     savepoint: 'Savepoint',
+    savepoint_stop: 'Savepoint 停止',
+    savepoint_stop_confirm:
+      '停止作业并保存 savepoint？之后运行或重跑时勾选“从 savepoint 恢复”即可恢复',
+    savepoint_triggered: '已触发 savepoint，完成后任务将变为停止状态',
     success: '成功',
     none_send: '都不发',
     success_send: '成功发',
@@ -477,6 +485,13 @@ export default {
     main_package: '主程序包',
     main_package_tips: '请选择主程序包',
     deploy_mode: '部署方式',
+    stop_with_savepoint: '停止时保存 savepoint',
+    stop_with_savepoint_tips:
+      '开启后，在 DolphinScheduler 中停止该任务或工作流时，先对 SeaTunnel 作业做 savepoint 再停止。仅 cluster 模式有效',
+    savepoint_stop: 'Savepoint 停止',
+    savepoint_stop_confirm:
+      '停止作业并保存 savepoint？之后运行或重跑时勾选“从 savepoint 恢复”即可恢复',
+    savepoint_triggered: '已触发 savepoint，完成后任务将变为停止状态',
     app_name: '任务名称',
     app_name_tips: '请输入任务名称(选填)',
     driver_cores: 'Driver核心数',
@@ -757,6 +772,13 @@ export default {
     ai_picker_type_name: '列表中没有的名称，输入后回车加入',
     ai_picker_list_failed: '无法列出，可在下方手动输入名称',
     ai_picker_empty: '没有可选的对象',
+    ai_picker_sink_hint:
+      '勾选表：写入已有表；点击库 / schema：在其中自动新建表',
+    ai_picker_no_auto_create:
+      'Databricks 不支持自动建表：请先建表再选择，或在对话中让 AI 给出建表语句',
+    ai_context_choose_connection_first:
+      '先在左侧选择目标连接；在选择器中点击库 / schema 即可自动新建表',
+    ai_context_new_table_required: '请输入新表名',
     ai_picker_new: '新建',
     ai_picker_choose_database: '先在上方选择新表所在的库',
     ai_picker_ok: '确定',
@@ -832,6 +854,12 @@ export default {
     ai_redo: '重做',
     ai_stopped: '已停止',
     ai_error: '出错了：{message}',
+    ai_error_connection_lost: '连接中断，未能恢复',
+    ai_retry: '重试',
+    ai_status_queued: '排队中，请稍候…',
+    ai_status_retrying: '模型繁忙，正在重试…',
+    ai_status_continuing: '回复较长，正在继续生成…',
+    ai_status_reconnecting: '连接中断，正在重连（第 {n} 次）…',
     ai_validation_local: '本地校验',
     ai_validation_engine: '引擎校验',
     ai_validation_passed: '通过',

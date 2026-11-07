@@ -35,6 +35,7 @@ import org.apache.dolphinscheduler.server.master.engine.graph.WorkflowExecutionG
 import org.apache.dolphinscheduler.server.master.engine.graph.WorkflowGraphTopologyLogicalVisitor;
 import org.apache.dolphinscheduler.server.master.engine.task.execution.TaskExecution;
 import org.apache.dolphinscheduler.server.master.engine.task.execution.TaskExecutionBuilder;
+import org.apache.dolphinscheduler.server.master.runner.SeatunnelRestoreOption;
 import org.apache.dolphinscheduler.server.master.runner.WorkflowExecuteContext.WorkflowExecuteContextBuilder;
 
 import org.apache.commons.collections4.CollectionUtils;
@@ -86,6 +87,8 @@ public class ExecuteTaskCommandHandler extends AbstractCommandHandler {
             workflowInstance.setTaskDependType(command.getTaskDependType());
         }
         workflowInstance.setHost(masterConfig.getMasterAddress());
+        // a new run: the SeaTunnel tasks do not restore the savepoints
+        workflowInstance.setCommandParam(SeatunnelRestoreOption.withRestore(workflowInstance.getCommandParam(), false));
         workflowInstanceDao.updateById(workflowInstance);
         workflowExecuteContextBuilder.setWorkflowInstance(workflowInstance);
     }

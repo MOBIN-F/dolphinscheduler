@@ -59,8 +59,22 @@ public final class FeiShuSender {
 
     private String password;
 
+    /**
+     * The address of the UI for the links of the card, empty for no link
+     */
+    private final String uiUrl;
+
+    /**
+     * Whether the alerts of the workflow instances are sent as cards, else as text
+     */
+    private final boolean card;
+
     FeiShuSender(Map<String, String> config) {
         url = config.get(FeiShuParamsConstants.NAME_WEB_HOOK);
+        uiUrl = org.apache.commons.lang3.StringUtils.trimToEmpty(config.get(FeiShuParamsConstants.NAME_UI_URL));
+        card = !FeiShuParamsConstants.FORMAT_TEXT.equalsIgnoreCase(
+                org.apache.commons.lang3.StringUtils
+                        .trimToEmpty(config.get(FeiShuParamsConstants.NAME_MESSAGE_FORMAT)));
         enableProxy = Boolean.valueOf(config.get(FeiShuParamsConstants.NAME_FEI_SHU_PROXY_ENABLE));
         if (Boolean.TRUE.equals(enableProxy)) {
             port = Integer.parseInt(config.get(FeiShuParamsConstants.NAME_FEI_SHU_PORT));
@@ -69,6 +83,23 @@ public final class FeiShuSender {
             password = config.get(FeiShuParamsConstants.NAME_FEI_SHU_PASSWORD);
         }
 
+    }
+
+    /**
+     * @return the card of the alert of a workflow instance, else the text
+     */
+    String toJsonString(AlertData alertData) {
+        if (card) {
+            try {
+                Map<String, Object> message = FeiShuCard.of(alertData, uiUrl);
+                if (message != null) {
+                    return JSONUtils.toJsonString(message);
+                }
+            } catch (Exception e) {
+                log.warn("Build the feishu card of the alert {} failed, sent as text", alertData.getId(), e);
+            }
+        }
+        return textToJsonString(alertData);
     }
 
     private static String textToJsonString(AlertData alertData) {
@@ -147,7 +178,7 @@ public final class FeiShuSender {
 
     private String sendMsg(AlertData alertData) throws IOException {
 
-        String msgToJson = textToJsonString(alertData);
+        String msgToJson = toJsonString(alertData);
 
         HttpPost httpPost = HttpRequestUtil.constructHttpPost(url, msgToJson);
 

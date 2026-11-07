@@ -23,6 +23,7 @@ import org.apache.dolphinscheduler.dao.entity.Command;
 import org.apache.dolphinscheduler.dao.entity.WorkflowInstance;
 import org.apache.dolphinscheduler.extract.master.transportor.workflow.WorkflowInstanceRecoverSuspendTasksRequest;
 import org.apache.dolphinscheduler.extract.master.transportor.workflow.WorkflowInstanceRecoverSuspendTasksResponse;
+import org.apache.dolphinscheduler.server.master.runner.SeatunnelRestoreOption;
 
 import java.util.Date;
 
@@ -54,6 +55,11 @@ public class WorkflowInstanceRecoverSuspendTaskTrigger
                 .workflowDefinitionVersion(workflowInstance.getWorkflowDefinitionVersion())
                 .workflowInstanceId(workflowInstance.getId())
                 .executorId(workflowInstanceRecoverSuspendTasksRequest.getUserId())
+                // "restore from savepoint" of the SeaTunnel tasks, only when asked: a recovery of a paused instance
+                // goes on with the choice of its run
+                .commandParam(workflowInstanceRecoverSuspendTasksRequest.isSeatunnelRestore()
+                        ? SeatunnelRestoreOption.withRestore("{}", true)
+                        : null)
                 .startTime(new Date())
                 .updateTime(new Date())
                 .build();

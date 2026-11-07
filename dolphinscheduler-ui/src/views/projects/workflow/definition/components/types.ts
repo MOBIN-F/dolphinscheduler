@@ -31,6 +31,8 @@ export interface IOption {
 export interface IParam {
   prop: string
   value: string
+  direct?: string
+  type?: string
 }
 
 export interface ITimingState {
@@ -41,4 +43,6 @@ export interface ITimingState {
   environmentList: Array<IEnvironmentOption>
   startParamsList: Array<IParam>
   schedulePreviewList: Array<string>
+  // whether the workflow has a SeaTunnel task: the dialog offers to restore the savepoints
+  hasSeatunnelTask: boolean
 }

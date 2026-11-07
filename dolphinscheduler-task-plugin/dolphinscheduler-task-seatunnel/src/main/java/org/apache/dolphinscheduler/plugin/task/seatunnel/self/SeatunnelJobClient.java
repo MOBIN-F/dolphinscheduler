@@ -65,6 +65,11 @@ public class SeatunnelJobClient {
     public static final String UNKNOWABLE = "UNKNOWABLE";
 
     /**
+     * The status of a job stopped with a savepoint, a job submitted with {@code -r <its id>} restores it
+     */
+    public static final String SAVEPOINT_DONE = "SAVEPOINT_DONE";
+
+    /**
      * Not UNKNOWABLE: SeaTunnel tells it for a while after a master switch, then RUNNING again
      */
     private static final Set<String> ENDED_STATUSES = new HashSet<>(
@@ -81,6 +86,11 @@ public class SeatunnelJobClient {
      * The end of the log of the client, where it tells why the job ended
      */
     private static final int EXIT_REASON_LOG_BYTES = 256 * 1024;
+
+    /**
+     * The end of a job told by the client ({@code ClientJobProxy}): Job (id) end with state STATUS
+     */
+    private static final Pattern END_STATE = Pattern.compile("Job \\((\\d+)\\) end with state (\\w+)");
 
     private static final Pattern SUBMITTED_JOB = Pattern.compile("Submit job finished, job id: (\\d+)");
 
@@ -131,6 +141,15 @@ public class SeatunnelJobClient {
     }
 
     /**
+     * Stops the job with a savepoint, the client waits for the savepoint
+     *
+     * @return false when the client failed or did not end in time, see {@link #lastError()}
+     */
+    public boolean savepoint(long jobId, long timeoutSeconds) {
+        return run(timeoutSeconds, "-s", String.valueOf(jobId)) != null;
+    }
+
+    /**
      * @return why the last command failed, null when it succeeded
      */
     public String lastError() {
@@ -141,9 +160,13 @@ public class SeatunnelJobClient {
      * @return the output of the client, null when it failed or timed out, see {@link #lastError()}
      */
     private String run(String... args) {
+        return run(COMMAND_TIMEOUT_SECONDS, args);
+    }
+
+    private String run(long timeoutSeconds, String... args) {
         // a login shell, like the shell of the task: the profile may set the java of SeaTunnel
         SeatunnelEnvironment.Output output = SeatunnelEnvironment.run(taskRequest,
-                seatunnelScript + " " + String.join(" ", args), true, COMMAND_TIMEOUT_SECONDS);
+                seatunnelScript + " " + String.join(" ", args), true, timeoutSeconds);
         if (output.getExitCode() == 0) {
             lastError = null;
             return output.getText();
@@ -223,6 +246,18 @@ public class SeatunnelJobClient {
             }
         }
         return reason == null || reason.length() <= 300 ? reason : reason.substring(0, 300) + "...";
+    }
+
+    /**
+     * @param reason why the client said the job ended, see {@link #clientExitReason(String)}
+     * @return the status the job ended with, null when the reason does not tell it for the job
+     */
+    public static String parseEndState(String reason, long jobId) {
+        if (reason == null) {
+            return null;
+        }
+        Matcher matcher = END_STATE.matcher(reason);
+        return matcher.find() && matcher.group(1).equals(String.valueOf(jobId)) ? matcher.group(2) : null;
     }
 
     public static Long parseSubmittedJobId(String text) {

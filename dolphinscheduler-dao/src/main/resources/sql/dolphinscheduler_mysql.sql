@@ -1519,3 +1519,20 @@ CREATE TABLE `t_ds_jdbc_registry_data_change_event`
     PRIMARY KEY (`id`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8;
+
+-- ----------------------------
+-- Table structure for t_ds_seatunnel_savepoint_batch
+-- ----------------------------
+DROP TABLE IF EXISTS `t_ds_seatunnel_savepoint_batch`;
+CREATE TABLE `t_ds_seatunnel_savepoint_batch`
+(
+    `id` int NOT NULL AUTO_INCREMENT COMMENT 'id',
+    `operator_id` int DEFAULT NULL COMMENT 'user id of the stop',
+    `operator_name` varchar(64) DEFAULT NULL COMMENT 'user name of the stop',
+    `create_time` datetime DEFAULT NULL COMMENT 'time of the stop',
+    `jobs` text DEFAULT NULL COMMENT 'JSON: the jobs stopped with a savepoint',
+    `task_instance_ids` text DEFAULT NULL COMMENT 'JSON: the SeaTunnel task instances that ran then',
+    PRIMARY KEY (`id`)
+) ENGINE = InnoDB
+  AUTO_INCREMENT = 1
+  DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_bin COMMENT = 'the stops of all the jobs of the SeaTunnel cluster with a savepoint';

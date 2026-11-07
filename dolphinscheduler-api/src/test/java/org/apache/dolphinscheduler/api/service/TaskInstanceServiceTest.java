@@ -43,6 +43,9 @@ import org.apache.dolphinscheduler.dao.entity.WorkflowInstance;
 import org.apache.dolphinscheduler.dao.repository.ProjectDao;
 import org.apache.dolphinscheduler.dao.repository.TaskInstanceDao;
 import org.apache.dolphinscheduler.dao.repository.WorkflowInstanceDao;
+import org.apache.dolphinscheduler.extract.base.client.Clients;
+import org.apache.dolphinscheduler.extract.worker.IStreamingTaskInstanceOperator;
+import org.apache.dolphinscheduler.extract.worker.transportor.TaskInstanceTriggerSavepointResponse;
 import org.apache.dolphinscheduler.plugin.task.api.enums.TaskExecutionStatus;
 import org.apache.dolphinscheduler.service.process.ProcessService;
 
@@ -59,6 +62,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -267,6 +271,42 @@ public class TaskInstanceServiceTest {
      *
      * @return admin user
      */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testTaskSavePoint() {
+        long projectCode = 1L;
+        User loginUser = getAdminUser();
+        when(projectDao.queryByCode(projectCode)).thenReturn(getProject(projectCode));
+        TaskInstance taskInstance = new TaskInstance();
+        taskInstance.setId(1);
+        taskInstance.setHost("127.0.0.1:1234");
+        taskInstance.setState(TaskExecutionStatus.KILL);
+        when(taskInstanceDao.queryById(1)).thenReturn(taskInstance);
+
+        IStreamingTaskInstanceOperator operator = Mockito.mock(IStreamingTaskInstanceOperator.class);
+        Clients.JdkDynamicRpcClientProxyBuilder<IStreamingTaskInstanceOperator> builder =
+                Mockito.mock(Clients.JdkDynamicRpcClientProxyBuilder.class);
+        when(builder.withHost("127.0.0.1:1234")).thenReturn(operator);
+        try (MockedStatic<Clients> clients = Mockito.mockStatic(Clients.class)) {
+            clients.when(() -> Clients.withService(IStreamingTaskInstanceOperator.class)).thenReturn(builder);
+
+            Result result = taskInstanceService.taskSavePoint(loginUser, projectCode, 1);
+            Assertions.assertEquals(Status.TASK_SAVEPOINT_FAILED.getCode(), result.getCode());
+            Mockito.verifyNoInteractions(operator);
+
+            taskInstance.setState(TaskExecutionStatus.RUNNING_EXECUTION);
+            when(operator.triggerSavepoint(any()))
+                    .thenReturn(TaskInstanceTriggerSavepointResponse.fail("the job is not submitted yet"));
+            result = taskInstanceService.taskSavePoint(loginUser, projectCode, 1);
+            Assertions.assertEquals(Status.TASK_SAVEPOINT_FAILED.getCode(), result.getCode());
+            Assertions.assertTrue(result.getMsg().contains("the job is not submitted yet"), result.getMsg());
+
+            when(operator.triggerSavepoint(any())).thenReturn(TaskInstanceTriggerSavepointResponse.success());
+            result = taskInstanceService.taskSavePoint(loginUser, projectCode, 1);
+            Assertions.assertEquals(Status.SUCCESS.getCode(), result.getCode());
+        }
+    }
+
     private User getAdminUser() {
         User loginUser = new User();
         loginUser.setId(-1);

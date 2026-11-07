@@ -69,6 +69,8 @@ export const useForm = () => {
       startParams: null,
       expectedParallelismNumber: '2',
       dryRun: 0,
+      // the SeaTunnel tasks of this run restore their last savepoints
+      seatunnelRestore: true,
       version: null,
       allLevelDependent: 'false',
       executionOrder: 'DESC_ORDER'

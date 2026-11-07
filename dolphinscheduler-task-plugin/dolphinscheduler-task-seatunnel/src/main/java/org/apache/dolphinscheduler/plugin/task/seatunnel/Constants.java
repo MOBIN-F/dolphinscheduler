@@ -27,6 +27,7 @@ public class Constants {
     public static final String DEPLOY_MODE_OPTIONS = "--deploy-mode";
     public static final String MASTER_OPTIONS = "--master";
     public static final String JOB_NAME_OPTIONS = "-n";
+    public static final String RESTORE_OPTIONS = "-r";
     public static final String STARTUP_SCRIPT_SPARK = "spark";
     public static final String STARTUP_SCRIPT_FLINK = "flink";
     public static final String STARTUP_SCRIPT_SEATUNNEL = "seatunnel";

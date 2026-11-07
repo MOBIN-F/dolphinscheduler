@@ -46,6 +46,7 @@ public class ToolContext {
     };
     private Long taskCode;
     private final List<ConnectionSelection> usedConnections = new ArrayList<>();
+    private final List<ConnectionSelection> describedTables = new ArrayList<>();
     private StepReport stepReport;
     private boolean onlyAllowedHosts;
 
@@ -190,6 +191,14 @@ public class ToolContext {
      */
     public List<ConnectionSelection> usedConnections() {
         return usedConnections;
+    }
+
+    /**
+     * The existing tables the tools described, e.g. a target table the user named in the conversation: a sink
+     * writing one of them is checked against its structure. Only for that check, not for the other rules.
+     */
+    public List<ConnectionSelection> describedTables() {
+        return describedTables;
     }
 
     /**
