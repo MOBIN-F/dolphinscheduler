@@ -84,19 +84,60 @@ public class SeatunnelTunerTest {
                 "source.Jdbc fetch_size = 10000",
                 "sink.Jdbc url = \"jdbc:postgresql://pg:5432/dw?reWriteBatchedInserts=true\""),
                 items.stream().map(item -> item.location() + " " + item.option() + " = " + item.value())
-                        .collect(Collectors.toList()));
+                        .filter(option -> !isJdbcDefault(option)).collect(Collectors.toList()));
         // Without a server cursor the rows are in memory: required
         Assertions.assertTrue(items.get(0).required() && !items.get(1).required() && items.get(2).required());
         // An explicit choice of the user is kept
         String chosen = config.replace("useSSL=false", "useCursorFetch=false&zeroDateTimeBehavior=EXCEPTION")
                 .replace("select * from t\"", "select * from t\", fetch_size = 500")
                 .replace("pg:5432/dw", "pg:5432/dw?reWriteBatchedInserts=false");
-        Assertions.assertEquals(List.of(), tuner.check(chosen, List.of()));
+        Assertions.assertEquals(List.of(), options(chosen));
     }
 
+    /**
+     * @return the items without the defaults of every Jdbc sink (batch_size of a streaming job, max_retries), which
+     *         have their own test
+     */
     private List<String> options(String config, ConnectionSelection... selections) {
+        return allOptions(config, selections).stream().filter(option -> !isJdbcDefault(option))
+                .collect(Collectors.toList());
+    }
+
+    private List<String> allOptions(String config, ConnectionSelection... selections) {
         return tuner.check(config, List.of(selections)).stream().map(item -> item.location() + " " + item.option()
                 + " = " + item.value()).collect(Collectors.toList());
+    }
+
+    private static boolean isJdbcDefault(String option) {
+        return option.equals("sink.Jdbc batch_size = 100") || option.equals("sink.Jdbc max_retries = 3");
+    }
+
+    @Test
+    public void testJdbcSinkDefaults() {
+        String streaming =
+                "env { job.mode = \"STREAMING\", checkpoint.interval = 30000, checkpoint.timeout = 300000 }\n"
+                        + "source { FakeSource { plugin_output = \"t\" } }\n"
+                        + "sink { Jdbc { plugin_input = \"t\", url = \"jdbc:postgresql://pg:5432/dw?reWriteBatchedInserts=true\", "
+                        + "generate_sink_sql = true, database = dw, table = \"public.t\" } }";
+        // a streaming job: small batches, and the batches which fail are written again
+        Assertions.assertEquals(List.of("sink.Jdbc batch_size = 100", "sink.Jdbc max_retries = 3"),
+                allOptions(streaming).stream().filter(option -> option.startsWith("sink.Jdbc"))
+                        .collect(Collectors.toList()));
+        // the values of the user are kept
+        String chosen = streaming.replace("table = \"public.t\"", "table = \"public.t\", batch_size = 2000, "
+                + "max_retries = 0");
+        Assertions.assertEquals(List.of(), allOptions(chosen).stream().filter(option -> option.startsWith("sink.Jdbc"))
+                .collect(Collectors.toList()));
+        // exactly once: max_retries is not an option
+        String exactlyOnce = streaming.replace("table = \"public.t\"", "table = \"public.t\", is_exactly_once = true, "
+                + "xa_data_source_class_name = \"org.postgresql.xa.PGXADataSource\"");
+        Assertions.assertFalse(allOptions(exactlyOnce).contains("sink.Jdbc max_retries = 3"));
+        // a batch job: the large batches, max_retries as well
+        String batch = streaming.replace("job.mode = \"STREAMING\", checkpoint.interval = 30000, "
+                + "checkpoint.timeout = 300000", "job.mode = \"BATCH\"");
+        Assertions.assertEquals(List.of("sink.Jdbc batch_size = 5000", "sink.Jdbc max_retries = 3"),
+                allOptions(batch).stream().filter(option -> option.startsWith("sink.Jdbc"))
+                        .collect(Collectors.toList()));
     }
 
     @Test
@@ -179,18 +220,22 @@ public class SeatunnelTunerTest {
                 + "source {\n  Kafka {\n    bootstrap.servers = \"k1:9092\"\n    topic = \"orders\"\n  }\n}\n"
                 + "sink {\n  Jdbc {\n    url = \"jdbc:mysql://db:3306/dw?useSSL=false\"\n    generate_sink_sql = true\n"
                 + "    database = \"dw\"\n    table = \"orders\"\n  }\n}";
-        List<String> options = options(config, kafka(1L), sink(true));
+        List<String> options = allOptions(config, kafka(1L), sink(true));
         // In the order of the config
         Assertions.assertEquals(List.of(
                 "source.Kafka consumer.group = \"ds_seatunnel_42\"",
                 "source.Kafka start_mode = \"group_offsets\"",
-                "source.Kafka kafka.config.auto.offset.reset = \"latest\"",
+                "source.Kafka kafka.config.auto.offset.reset = \"none\"",
                 "sink.Jdbc url = \"jdbc:mysql://db:3306/dw?useSSL=false&rewriteBatchedStatements=true\"",
                 "sink.Jdbc primary_keys = [\"id\"]",
+                "sink.Jdbc batch_size = 100",
+                "sink.Jdbc max_retries = 3",
                 "env checkpoint.timeout = 300000",
                 "env parallelism = 1"), options);
         List<TuningItem> items = tuner.check(config, List.of(kafka(1L), sink(true)));
-        Assertions.assertTrue(items.get(4).required() && items.get(5).required() && !items.get(6).required());
+        // primary_keys and checkpoint.timeout are required, max_retries too, the batch size and the parallelism are not
+        Assertions.assertTrue(items.get(4).required() && !items.get(5).required() && items.get(6).required()
+                && items.get(7).required() && !items.get(8).required());
         Assertions.assertTrue(SeatunnelTuner.describe(items).contains("[required]"));
     }
 
@@ -377,6 +422,8 @@ public class SeatunnelTunerTest {
                         "transform { Sql { plugin_input = t, plugin_output = u, query = \"select * from t\" } }"
                                 + "\nsink {");
         List<TuningItem> items = tuner.check(withTransform, List.of(source));
+        items = items.stream().filter(item -> !isJdbcDefault(item.location() + " " + item.option() + " = "
+                + item.value())).collect(Collectors.toList());
         Assertions.assertEquals(List.of("source.MySQL-CDC schema-changes.enabled", "transform.Sql (the transform)"),
                 items.stream().map(item -> item.location() + " " + item.option()).collect(Collectors.toList()));
         Assertions.assertTrue(items.stream().allMatch(TuningItem::required));

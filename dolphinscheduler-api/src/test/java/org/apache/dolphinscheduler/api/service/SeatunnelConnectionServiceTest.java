@@ -295,7 +295,7 @@ public class SeatunnelConnectionServiceTest {
                 Collections.singletonList(new org.apache.dolphinscheduler.api.dto.seatunnel.DescribedObject()));
         ConnectionContextRequest context = new ConnectionContextRequest();
         context.setSource(source);
-        Assertions.assertEquals("team-a-ds-42",
+        Assertions.assertEquals("team-a-orders-ds42",
                 service.resolve(admin, context, 42L).getSelections().get(0).consumerGroup());
         Assertions.assertNull(service.resolve(admin, context, null).getSelections().get(0).consumerGroup());
         // The sink does not consume

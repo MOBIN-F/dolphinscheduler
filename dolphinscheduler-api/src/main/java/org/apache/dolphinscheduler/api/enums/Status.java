@@ -633,6 +633,8 @@ public enum Status {
             "找不到这次助手请求（已过期，或在另一个 api-server 上运行），请重新发送"),
     SEATUNNEL_RESTORE_ERROR(1405020, "Failed to restore the SeaTunnel jobs from the savepoints",
             "从 savepoint 恢复 SeaTunnel 作业失败"),
+    SEATUNNEL_LINEAGE_ERROR(1405023, "Failed to read the fields of the SeaTunnel config: {0}",
+            "解析 SeaTunnel 配置的字段失败：{0}"),
     SEATUNNEL_SAVEPOINT_BATCH_TABLE_MISSING(1405021,
             "Can not read the stops with a savepoint, run seatunnel_savepoint_batch_*.sql of the deployment package: {0}",
             "无法读取全部 Savepoint 停止的记录，请先执行部署包中的 seatunnel_savepoint_batch_*.sql：{0}"),

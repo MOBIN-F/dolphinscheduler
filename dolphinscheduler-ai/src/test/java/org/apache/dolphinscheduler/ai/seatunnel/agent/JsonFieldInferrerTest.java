@@ -66,6 +66,25 @@ public class JsonFieldInferrerTest {
         Assertions.assertFalse(fields.containsKey("AppId"));
     }
 
+    /** A Kafka message with times with a time zone, the job failed with them declared as timestamp */
+    static final String ACCOUNT = "{\"data\":{\"Login\":900000,\"Timestamp\":1.3438685752573725E+17,"
+            + "\"Group\":\"TESR\\\\TESR_FINLYNC_USD\",\"Registration\":\"2026-10-06T12:32:04Z\","
+            + "\"LastAccess\":\"2026-11-09T10:15:51Z\",\"Balance\":-640575.07,\"Color\":4278190080,"
+            + "\"ApiData\":\"[]\"}}";
+
+    @Test
+    public void testTimesWithATimeZone() throws Exception {
+        ArrayNode messages = MAPPER.createArrayNode();
+        messages.add(MAPPER.readTree(ACCOUNT));
+        Map<String, DescribedField> fields = fields(JsonFieldInferrer.records(messages));
+        DescribedField registration = fields.get("data.Registration");
+        Assertions.assertEquals("string", registration.type());
+        Assertions.assertTrue(registration.note().contains("timestamp with time zone"), registration.note());
+        Assertions.assertTrue(registration.note().contains("declare it string"), registration.note());
+        Assertions.assertEquals("double", fields.get("data.Timestamp").type());
+        Assertions.assertEquals("bigint", fields.get("data.Color").type());
+    }
+
     @Test
     public void testOutermostRecordArray() throws Exception {
         // more items in an order than orders: the orders are the records

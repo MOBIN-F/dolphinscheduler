@@ -282,7 +282,7 @@ aws bedrock-runtime converse --region us-east-1 --model-id us.anthropic.claude-s
 | AI 助手顶部没有“数据来源 / 写入目标” | 当前用户没有被授权任何连接（管理员能看到全部） |
 | 测试连接报 `... needs the AI assistant to be enabled` | Kafka / HTTP 连接的浏览依赖 AI 模块，需要 `ai.enabled: true` |
 | Kafka 读不到样例或作业报 `GroupAuthorizationException` | 连接没有填“消费者组前缀”，或账号没有该前缀的消费者组权限。读样例使用 `<前缀>-dolphinscheduler-ai-sample`，作业使用 `<前缀>-ds-<任务code>`；没有前缀时作业使用 `ds_seatunnel_<任务code>` |
-| AI 生成的 Kafka 作业第一次运行读不到已有消息 | 调优规则默认 `start_mode = "group_offsets"` 加 `auto.offset.reset = "latest"`：首次从最新位置开始读，之后从已提交的位置继续。需要历史数据时在对话中说明“从最早开始读” |
+| AI 生成的 Kafka 作业第一次运行报 `NoOffsetForPartitionException` | 默认 `start_mode = "group_offsets"` 加 `auto.offset.reset = "none"`：从消费组已提交的位置继续，位点过期时作业报错而不是跳过数据。新消费组（以及 topic 新增的分区）没有已提交的位点，首次运行前先初始化，例如 `kafka-consumer-groups.sh --bootstrap-server <地址> --command-config <认证配置> --group <消费组> --topic <topic> --reset-offsets --to-latest --execute`（`--to-earliest` 从最早开始，`--to-datetime` 从某个时间开始）。消费组名为 `<前缀><topic>-ds<任务编码>` |
 | AI 助手的 CDC 作业引擎校验报 `Plugin ... MySQL-CDC not found` | api-server 上用于引擎校验的 SeaTunnel（`ai.seatunnel.home`）缺少 `connector-cdc-mysql` / `connector-cdc-postgres` jar，或 `plugin-mapping.properties` 缺少对应映射；worker 上同样需要 |
 | 用了 `ai.seatunnel.metadata-path` 后 AI 说没有 MySQL-CDC | 该文件是自己导出的连接器目录，不含 CDC。用 `tools/seatunnel-metadata-exporter/export.sh <SEATUNNEL_HOME> <文件>` 在有 CDC jar 的 SeaTunnel 上重新导出 |
 | CDC 作业的时间字段差了几个小时 | MySQL-CDC 按 `server-time-zone` 读取时间，平台默认写 `Asia/Shanghai`。数据库不是上海时间时，在 `application.yaml` 中设置 `ai.seatunnel.cdc-server-time-zone` |

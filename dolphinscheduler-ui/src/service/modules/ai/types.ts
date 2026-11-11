@@ -120,3 +120,71 @@ export interface ScheduleSuggestion {
   question: string | null
   nextTimes: string[]
 }
+
+/**
+ * The fields of a SeaTunnel config from the sources to the sinks
+ */
+export interface SeatunnelLineageReq {
+  projectCode: number
+  taskCode?: number
+  script: string
+  connections?: ConnectionContextReq | null
+}
+
+export type LineageStatus =
+  | 'OK'
+  | 'CONVERTED'
+  | 'TYPE_MISMATCH'
+  | 'MISSING_REQUIRED'
+  | 'MISSING_OPTIONAL'
+  | 'DEFAULTED'
+  | 'NOT_A_COLUMN'
+  | 'NAME_MISMATCH'
+  | 'UNKNOWN'
+
+export interface LineageSourceField {
+  plugin: string | null
+  path: string
+  type: string | null
+}
+
+export interface LineageStep {
+  plugin: string
+  // rename, convert, expression, copy or metadata
+  kind: string
+  expression: string | null
+  type: string | null
+}
+
+export interface ColumnMapping {
+  column: string
+  columnType: string | null
+  schemaType: string | null
+  primaryKey: boolean
+  required: boolean
+  source: LineageSourceField | null
+  steps: LineageStep[]
+  fieldType: string | null
+  status: LineageStatus
+  message: string | null
+}
+
+export interface SinkLineage {
+  plugin: string
+  location: string
+  table: string | null
+  // the registered connection the sink references and the table read with it
+  connection: string | null
+  object: string | null
+  existingTable: boolean
+  // columns: by the names; positional: to the ? of a custom query by the position; named: to its :name
+  binding: 'columns' | 'positional' | 'named' | 'unknown'
+  columns: ColumnMapping[]
+  unwritten: LineageSourceField[]
+  known: boolean
+}
+
+export interface FieldLineage {
+  sinks: SinkLineage[]
+  notes: string[]
+}

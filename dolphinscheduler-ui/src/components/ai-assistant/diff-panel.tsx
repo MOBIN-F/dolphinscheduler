@@ -31,6 +31,8 @@ import '@/components/monaco-editor'
 import { useThemeStore } from '@/store/theme/theme'
 import styles from './index.module.scss'
 import type { Proposal, ValidationResult } from './types'
+import type { ConnectionContextReq } from '@/service/modules/ai/types'
+import FieldLineageModal from './field-lineage-modal'
 
 const props = {
   original: {
@@ -48,6 +50,19 @@ const props = {
   language: {
     type: String as PropType<string>,
     default: 'shell'
+  },
+  // With a project: the tab of the fields from the sources to the sinks of the proposed script
+  projectCode: {
+    type: Number as PropType<number>,
+    default: undefined
+  },
+  taskCode: {
+    type: Number as PropType<number>,
+    default: undefined
+  },
+  connections: {
+    type: Object as PropType<ConnectionContextReq | null>,
+    default: null
   }
 }
 
@@ -63,6 +78,9 @@ export default defineComponent({
     const themeStore = useThemeStore()
     const container = ref<HTMLElement>()
     const sideBySide = ref(false)
+    const lineageVisible = ref(false)
+    // The proposed script with the changes of the user, for the field mapping
+    const modified = ref(props.proposal.script)
     let editor: monaco.editor.IStandaloneDiffEditor | null = null
     let originalModel: monaco.editor.ITextModel | null = null
     let modifiedModel: monaco.editor.ITextModel | null = null
@@ -82,6 +100,9 @@ export default defineComponent({
         props.language
       )
       editor.setModel({ original: originalModel, modified: modifiedModel })
+      modifiedModel.onDidChangeContent(() => {
+        modified.value = modifiedModel?.getValue() ?? ''
+      })
     }
 
     const disposeEditor = () => {
@@ -158,8 +179,18 @@ export default defineComponent({
           <span class={styles['diff-title']}>
             {t('project.node.ai_proposal')}
           </span>
-          <NSpace size='small'>
+          <NSpace size='small' align='center'>
             {props.proposal.validations.map(renderValidation)}
+            {props.projectCode ? (
+              <NButton
+                size='tiny'
+                secondary
+                type='primary'
+                onClick={() => (lineageVisible.value = true)}
+              >
+                {t('project.node.ai_lineage_button')}
+              </NButton>
+            ) : null}
           </NSpace>
         </div>
         <div
@@ -167,6 +198,17 @@ export default defineComponent({
           class={styles['diff-editor']}
           style={{ height: props.height }}
         />
+        {props.projectCode ? (
+          <FieldLineageModal
+            show={lineageVisible.value}
+            onUpdate:show={(value: boolean) => (lineageVisible.value = value)}
+            script={modified.value}
+            connections={props.connections}
+            projectCode={props.projectCode}
+            taskCode={props.taskCode}
+            of='proposal'
+          />
+        ) : null}
         <div class={styles['diff-actions']}>
           <NButton
             size='small'

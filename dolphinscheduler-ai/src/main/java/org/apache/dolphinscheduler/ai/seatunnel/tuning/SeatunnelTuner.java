@@ -48,6 +48,9 @@ public final class SeatunnelTuner {
     static final long LARGE_TABLE = 10_000_000L;
     static final int BATCH_SIZE = 5000;
     static final int DATABRICKS_BATCH_SIZE = 1000;
+    /** The batches of a streaming job: the rows reach the table soon */
+    static final int STREAMING_BATCH_SIZE = 100;
+    static final int MAX_RETRIES = 3;
     static final int SPLIT_SIZE = 50_000;
     static final int FETCH_SIZE = 10_000;
     static final long CHECKPOINT_INTERVAL = 30_000L;
@@ -177,6 +180,19 @@ public final class SeatunnelTuner {
                 items.add(new TuningItem(sink.location(), "batch_size", String.valueOf(size),
                         "fewer round trips to the database for a batch job (the default is 1000)", false));
             }
+        } else if (number(config, "batch_size") == null) {
+            // the batch size written by the user is kept
+            items.add(new TuningItem(sink.location(), "batch_size", String.valueOf(STREAMING_BATCH_SIZE),
+                    "a streaming job writes small batches: the rows reach the table soon (the default is 1000)",
+                    false));
+        }
+        // max_retries is an option of the sinks which are not exactly once
+        boolean exactlyOnce = "true".equalsIgnoreCase(string(config, "is_exactly_once"));
+        if (!exactlyOnce && number(config, "max_retries") == null) {
+            items.add(new TuningItem(sink.location(), "max_retries", String.valueOf(MAX_RETRIES),
+                    "a batch which fails, e.g. on a short outage of the database, is written again instead of "
+                            + "failing the job",
+                    true));
         }
     }
 
@@ -502,8 +518,8 @@ public final class SeatunnelTuner {
         }
         if ((startMode == null || startMode.equalsIgnoreCase("group_offsets"))
                 && kafkaConfig(config, "auto.offset.reset") == null) {
-            items.add(new TuningItem(source.location(), "kafka.config.auto.offset.reset", "\"latest\"",
-                    "the first run of a new group starts from the latest messages instead of the whole topic", true));
+            items.add(new TuningItem(source.location(), "kafka.config.auto.offset.reset", "\"none\"",
+                    "expired offsets fail the job instead of skipping the messages to the latest ones", true));
         }
     }
 

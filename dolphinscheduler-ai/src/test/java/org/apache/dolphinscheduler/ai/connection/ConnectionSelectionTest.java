@@ -374,7 +374,8 @@ public class ConnectionSelectionTest {
                 "ds_seatunnel_7").toPrompt();
         Assertions.assertTrue(source.contains("consumer.group = \"ds_seatunnel_7\""), source);
         Assertions.assertTrue(source.contains("start_mode = \"group_offsets\""), source);
-        Assertions.assertTrue(source.contains("auto.offset.reset = \"latest\""), source);
+        Assertions.assertTrue(source.contains("auto.offset.reset = \"none\""), source);
+        Assertions.assertTrue(source.contains("the job fails instead of skipping the messages"), source);
         Assertions.assertTrue(source.contains("the own group of the task"), source);
         Assertions.assertTrue(source.contains("3 partitions"), source);
         // A sink topic has no group and no start
@@ -572,5 +573,23 @@ public class ConnectionSelectionTest {
         String plain = new ConnectionSelection(Role.SOURCE, CDC_MYSQL, List.of("shop.orders"), null, null, null,
                 List.of(), null, new CdcSource(CdcSource.Mode.INITIAL, 7L, "Asia/Shanghai")).toPrompt();
         Assertions.assertFalse(plain.contains("schema-changes"), plain);
+    }
+
+    @Test
+    public void testIngestionColumnPrompt() {
+        SeatunnelConnection mysql = new SeatunnelConnection("dw", "DW", ConnectionType.MYSQL,
+                Map.of("host", "db", "port", "3306", "database", "dw", "username", "u"), Map.of("password", "p"));
+        String prompt = new ConnectionSelection(Role.SINK, mysql, List.of("dw.orders"), null, null, null,
+                List.of(new ObjectDescription("dw.orders", "table", List.of(
+                        new DescribedField("id", "BIGINT", false, true, "", ""),
+                        new DescribedField("ingestion_datetime", "DATETIME", true, false, "", "")),
+                        null, "", List.of()))).toPrompt();
+        Assertions.assertTrue(prompt.contains("The table has the column ingestion_datetime, the time of the write"),
+                prompt);
+        Assertions.assertTrue(prompt.contains("`SELECT *, NOW() AS ingestion_datetime FROM"), prompt);
+        String without = new ConnectionSelection(Role.SINK, mysql, List.of("dw.orders"), null, null, null,
+                List.of(new ObjectDescription("dw.orders", "table", List.of(
+                        new DescribedField("id", "BIGINT", false, true, "", "")), null, "", List.of()))).toPrompt();
+        Assertions.assertFalse(without.contains("ingestion_datetime"), without);
     }
 }

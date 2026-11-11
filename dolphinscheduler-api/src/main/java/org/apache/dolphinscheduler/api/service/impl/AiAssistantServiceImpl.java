@@ -21,6 +21,12 @@ import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationCon
 import static org.apache.dolphinscheduler.api.constants.ApiFuncIdentificationConstant.WORKFLOW_UPDATE;
 
 import org.apache.dolphinscheduler.ai.config.AiProperties;
+import org.apache.dolphinscheduler.ai.connection.ConnectionSelection;
+import org.apache.dolphinscheduler.ai.connection.ConnectionType;
+import org.apache.dolphinscheduler.ai.connection.FieldLineage;
+import org.apache.dolphinscheduler.ai.connection.ObjectDescription;
+import org.apache.dolphinscheduler.ai.connection.SeatunnelConnection;
+import org.apache.dolphinscheduler.ai.connection.SinkTableChecker;
 import org.apache.dolphinscheduler.ai.schedule.ScheduleAssistant;
 import org.apache.dolphinscheduler.ai.seatunnel.agent.AgentEventListener;
 import org.apache.dolphinscheduler.ai.seatunnel.agent.AgentStep;
@@ -40,6 +46,7 @@ import org.apache.dolphinscheduler.api.dto.ai.AiConversationVO;
 import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestRequest;
 import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestionVO;
 import org.apache.dolphinscheduler.api.dto.ai.SeatunnelAiChatRequest;
+import org.apache.dolphinscheduler.api.dto.ai.SeatunnelLineageRequest;
 import org.apache.dolphinscheduler.api.dto.seatunnel.ConnectionContextRequest;
 import org.apache.dolphinscheduler.api.dto.seatunnel.ConnectionSelectionRequest;
 import org.apache.dolphinscheduler.api.enums.Status;
@@ -132,6 +139,14 @@ public class AiAssistantServiceImpl implements AiAssistantService {
     private final SeatunnelChatTurns turns;
 
     // user id -> request times in the current window
+    /**
+     * The tables of the sinks read for the field mapping, which is asked again while the user edits the script
+     */
+    private final Cache<String, ObjectDescription> describedTables = CacheBuilder.newBuilder()
+            .expireAfterWrite(60, TimeUnit.SECONDS)
+            .maximumSize(1000)
+            .build();
+
     private final Cache<Integer, Deque<Long>> requestTimes = CacheBuilder.newBuilder()
             .expireAfterAccess(RATE_LIMIT_WINDOW_MILLIS, TimeUnit.MILLISECONDS)
             .maximumSize(10000)
@@ -239,6 +254,73 @@ public class AiAssistantServiceImpl implements AiAssistantService {
         data.put("status", status);
         data.put("detail", detail);
         return data;
+    }
+
+    @Override
+    public FieldLineage seatunnelLineage(User loginUser, SeatunnelLineageRequest request) {
+        // Read only, also when viewing a task; the assistant does not need to be enabled, nothing is generated
+        projectService.checkProjectAndAuthThrowException(loginUser, request.getProjectCode(), WORKFLOW_DEFINITION);
+        String script = StringUtils.defaultString(request.getScript());
+        if (StringUtils.isBlank(script)) {
+            return new FieldLineage(new ArrayList<>(), new ArrayList<>());
+        }
+        // The user may use the selected connections, their structures come with the request
+        List<ConnectionSelection> selections = request.getConnections() == null ? new ArrayList<>()
+                : connectionService.resolve(loginUser, request.getConnections(), request.getTaskCode()).getSelections();
+        try {
+            FieldLineage lineage = SinkTableChecker.lineage(script, selections);
+            // The tables of the sinks which are not selected: read with the connection the sink references, so that
+            // all their columns are listed
+            List<String> notes = new ArrayList<>();
+            List<ConnectionSelection> tables = new ArrayList<>();
+            for (FieldLineage.SinkLineage sink : lineage.sinks()) {
+                if (sink.existingTable() || sink.connection() == null || sink.object() == null) {
+                    continue;
+                }
+                ConnectionSelection table = describedTable(loginUser, sink, notes);
+                if (table != null) {
+                    tables.add(table);
+                }
+            }
+            if (tables.isEmpty() && notes.isEmpty()) {
+                return lineage;
+            }
+            List<ConnectionSelection> all = new ArrayList<>(selections);
+            all.addAll(tables);
+            FieldLineage described = tables.isEmpty() ? lineage : SinkTableChecker.lineage(script, all);
+            List<String> allNotes = new ArrayList<>(described.notes());
+            allNotes.addAll(notes);
+            return new FieldLineage(described.sinks(), allNotes);
+        } catch (ServiceException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            log.warn("Failed to derive the fields of the SeaTunnel config", e);
+            throw new ServiceException(Status.SEATUNNEL_LINEAGE_ERROR, e.getMessage());
+        }
+    }
+
+    /**
+     * @return the table of a sink read with the connection the sink references, null when it can not be read: the
+     *         user may not use the connection, the table does not exist yet, ...
+     */
+    private ConnectionSelection describedTable(User loginUser, FieldLineage.SinkLineage sink, List<String> notes) {
+        String key = loginUser.getId() + "|" + sink.connection() + "|" + sink.object();
+        try {
+            ObjectDescription description = describedTables.get(key,
+                    () -> connectionService.describe(loginUser, sink.connection(), sink.object()));
+            Optional<SeatunnelConnection> connection = connectionService.allConnections().stream()
+                    .filter(item -> item.key().equals(sink.connection())).findFirst();
+            if (!connection.isPresent() || description.fields().isEmpty()) {
+                return null;
+            }
+            return new ConnectionSelection(ConnectionType.Role.SINK, connection.get(), List.of(sink.object()), null,
+                    null, null, List.of(description));
+        } catch (Exception e) {
+            Throwable cause = e.getCause() != null && !(e instanceof ServiceException) ? e.getCause() : e;
+            notes.add(sink.plugin() + " (" + sink.location() + "): the columns of " + sink.object()
+                    + " can not be read with the connection " + sink.connection() + ": " + cause.getMessage());
+            return null;
+        }
     }
 
     @Override

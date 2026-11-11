@@ -87,7 +87,12 @@ public final class SinkSchemaHint {
         List<String> conflicts = new ArrayList<>();
         List<String> unknown = new ArrayList<>();
         Set<String> used = new HashSet<>();
+        String ingestion = ConnectionSelection.ingestionColumn(List.of(table));
         for (DescribedField column : table.fields()) {
+            if (column.name().equals(ingestion)) {
+                // the time of the write, not a field of the messages
+                continue;
+            }
             DescribedField field = exact.get(column.name());
             if (field == null) {
                 field = lower.get(column.name().toLowerCase(Locale.ROOT));
@@ -120,7 +125,8 @@ public final class SinkSchemaHint {
                 String kept = field.type().startsWith("mixed") ? "string" : field.type();
                 put(schema, path, kept);
                 // only the conversions which are sure: epoch numbers, 0 / 1 into a boolean column
-                boolean sure = conflict.contains("epoch") || conflict.startsWith("a number, not true");
+                boolean sure = conflict.contains("epoch") || conflict.startsWith("a number, not true")
+                        || conflict.equals("values with a time zone");
                 String conversion = sure ? SqlConversions.expression(sqlPath, kept, type, field.note()) : null;
                 if (conversion != null && !conversion.equals(sqlPath)) {
                     converted = true;
@@ -142,6 +148,10 @@ public final class SinkSchemaHint {
         }
         if (schema.isEmpty()) {
             return "";
+        }
+        if (ingestion != null) {
+            select.add("NOW() AS " + SqlConversions.sqlName(ingestion));
+            converted = true;
         }
         StringBuilder text = new StringBuilder("### Source schema from the target table `" + table.object() + "`\n\n");
         text.append("The types of the fields of `").append(messages.object()).append("` are the schema types of the "
@@ -257,6 +267,13 @@ public final class SinkSchemaHint {
             case TIME:
                 if (NUMBERS.contains(jsonType)) {
                     return note.contains("epoch") ? note.replace("looks like ", "") : "a number";
+                }
+                // SeaTunnel parses no time zone in a timestamp of the json format
+                if (jsonType.equals("string") && note.contains("timestamp with time zone")) {
+                    return "values with a time zone";
+                }
+                if (jsonType.equals("string") && note.contains("mixed formats")) {
+                    return "values of several formats";
                 }
                 return null;
             case BOOLEAN:

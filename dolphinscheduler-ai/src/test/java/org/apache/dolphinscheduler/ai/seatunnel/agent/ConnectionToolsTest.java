@@ -110,12 +110,13 @@ public class ConnectionToolsTest {
                 mapper.readTree("{\"connection\":{\"key\":\"kafka_dev\"},\"object\":\"orders\"}"), context);
         Assertions.assertTrue(result.contains("- phone: string, sensitive, mobile number"), result);
         Assertions.assertTrue(result.contains("password=\\\"${stconn.kafka_dev.sasl_password}\\\""), result);
-        Assertions.assertTrue(result.contains("consumer.group = \"team-a-ds-123\""), result);
+        // the prefix, the topic and the task
+        Assertions.assertTrue(result.contains("consumer.group = \"team-a-orders-ds123\""), result);
         Assertions.assertFalse(result.contains("138"), result);
         // The samples go to the user, the used connection is checked in the config
         Assertions.assertEquals("kafka_dev / orders", samples.get(0).title());
         Assertions.assertEquals(1, context.usedConnections().size());
-        Assertions.assertEquals("team-a-ds-123", context.usedConnections().get(0).consumerGroup());
+        Assertions.assertEquals("team-a-orders-ds123", context.usedConnections().get(0).consumerGroup());
 
         Assertions.assertTrue(tools.execute(ConnectionTools.DESCRIBE_OBJECT,
                 mapper.readTree("{\"connection\":{\"key\":\"other\"},\"object\":\"t\"}"), context)

@@ -313,7 +313,9 @@ public class JsonFieldInferrer {
 
     private static String stringFormat(String value) {
         if (TIMESTAMP_ZONE.matcher(value).matches()) {
-            return "looks like timestamp with time zone (ISO 8601)";
+            // the json format of SeaTunnel 2.3.13 parses no time zone: 2026-10-06T12:32:04Z fails as timestamp
+            return "looks like timestamp with time zone (ISO 8601): declare it string, the json format of SeaTunnel "
+                    + "can not parse it as timestamp";
         }
         Matcher timestamp = TIMESTAMP.matcher(value);
         if (timestamp.matches()) {

@@ -17,11 +17,13 @@
 
 package org.apache.dolphinscheduler.api.controller;
 
+import org.apache.dolphinscheduler.ai.connection.FieldLineage;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationRequest;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationVO;
 import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestRequest;
 import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestionVO;
 import org.apache.dolphinscheduler.api.dto.ai.SeatunnelAiChatRequest;
+import org.apache.dolphinscheduler.api.dto.ai.SeatunnelLineageRequest;
 import org.apache.dolphinscheduler.api.service.AiAssistantService;
 import org.apache.dolphinscheduler.api.utils.Result;
 import org.apache.dolphinscheduler.common.constants.Constants;
@@ -107,6 +109,18 @@ public class AiAssistantController extends BaseController {
                                             @PathVariable("turnId") String turnId) {
         aiAssistantService.cancelSeatunnelChat(loginUser, turnId);
         return Result.success();
+    }
+
+    /**
+     * The fields of a SeaTunnel config from the sources to the sinks, shown next to the script: the config is only
+     * parsed, the LLM is not called.
+     */
+    @Operation(summary = "seatunnelAiLineage", description = "SEATUNNEL_AI_LINEAGE_NOTES")
+    @PostMapping(value = "/seatunnel/lineage", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.OK)
+    public Result<FieldLineage> seatunnelLineage(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+                                                 @RequestBody SeatunnelLineageRequest request) {
+        return Result.success(aiAssistantService.seatunnelLineage(loginUser, request));
     }
 
     /**

@@ -360,7 +360,7 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
         String prefix = KafkaConsumerGroups.prefix(connection);
         String consumerGroup = role == ConnectionType.Role.SOURCE && connection.type() == ConnectionType.KAFKA
                 && taskCode != null && taskCode > 0
-                        ? KafkaConsumerGroups.ofTask(prefix, taskCode)
+                        ? KafkaConsumerGroups.ofTask(prefix, taskCode, objects.isEmpty() ? null : objects.get(0))
                         : null;
         // The replication identity of the job (server-id, slot) is derived from the task
         CdcSource.Mode cdcMode = CdcSource.modeOf(request.getCdcMode());

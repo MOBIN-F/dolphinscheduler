@@ -20,12 +20,14 @@ package org.apache.dolphinscheduler.ai.seatunnel.agent;
 import org.apache.dolphinscheduler.ai.connection.ConnectionConfigChecker;
 import org.apache.dolphinscheduler.ai.connection.ConnectionSelection;
 import org.apache.dolphinscheduler.ai.connection.ConnectionType;
+import org.apache.dolphinscheduler.ai.connection.KafkaConsumerGroups;
 import org.apache.dolphinscheduler.ai.connection.SinkSchemaHint;
 import org.apache.dolphinscheduler.ai.connection.SinkTableChecker;
 import org.apache.dolphinscheduler.ai.seatunnel.metadata.ConnectorMetadataRepository;
 import org.apache.dolphinscheduler.ai.seatunnel.tuning.SeatunnelTuner;
 import org.apache.dolphinscheduler.ai.seatunnel.tuning.TuningItem;
 import org.apache.dolphinscheduler.ai.seatunnel.validation.HoconValidator;
+import org.apache.dolphinscheduler.ai.seatunnel.validation.HoconValidator.PluginBlock;
 import org.apache.dolphinscheduler.ai.seatunnel.validation.SeatunnelEngineChecker;
 import org.apache.dolphinscheduler.ai.seatunnel.validation.ValidationIssue;
 import org.apache.dolphinscheduler.ai.seatunnel.validation.ValidationResult;
@@ -201,8 +203,11 @@ public class SeatunnelConfigAgent {
         }
     }
 
-    private void doChat(SeatunnelChatRequest request, AgentEventListener listener,
+    private void doChat(SeatunnelChatRequest original, AgentEventListener listener,
                         BooleanSupplier cancelled) throws Exception {
+        // A job keeps the consumer group of its script: another group would not continue from its offsets
+        SeatunnelChatRequest request = original.withConnections(
+                keepConsumerGroups(original.connections(), original.currentScript()));
         CredentialRedactor redactor = new CredentialRedactor();
         List<ChatMessage> messages = new ArrayList<>();
         messages.add(SystemMessage.from(buildSystemPrompt(request, redactor)));
@@ -820,6 +825,47 @@ public class SeatunnelConfigAgent {
                 .filter(turn -> ChatTurn.USER.equals(turn.role()))
                 .forEach(turn -> texts.add(turn.content()));
         return HostGuard.hostNames(texts.toArray(new String[0]));
+    }
+
+    private static final Pattern CONSUMER_GROUP = Pattern.compile("consumer\\.group\\s*=\\s*\"([^\"$]+)\"");
+
+    /**
+     * @return the selections with the consumer group of the Kafka source of the script, when the script already has
+     *         one valid for the connection: e.g. a group created before the naming of the groups changed
+     */
+    static List<ConnectionSelection> keepConsumerGroups(List<ConnectionSelection> selections, String script) {
+        if (script == null || script.isBlank()) {
+            return selections;
+        }
+        List<PluginBlock> kafka;
+        try {
+            kafka = HoconValidator.extractBlocks(script).stream()
+                    .filter(block -> block.section().equals("source") && block.name().equalsIgnoreCase("Kafka"))
+                    .collect(Collectors.toList());
+        } catch (RuntimeException e) {
+            return selections;
+        }
+        List<ConnectionSelection> sources = selections.stream()
+                .filter(selection -> selection.role() == ConnectionType.Role.SOURCE
+                        && selection.connection().type() == ConnectionType.KAFKA && selection.consumerGroup() != null)
+                .collect(Collectors.toList());
+        if (kafka.size() != 1 || sources.size() != 1) {
+            return selections;
+        }
+        Matcher group = CONSUMER_GROUP.matcher(kafka.get(0).body());
+        ConnectionSelection source = sources.get(0);
+        String prefix = KafkaConsumerGroups.prefix(source.connection());
+        // the same cluster: its servers or its secrets
+        String body = kafka.get(0).body();
+        boolean sameCluster = body.contains("${stconn." + source.connection().key() + ".")
+                || body.contains(source.connection().param("bootstrap_servers"));
+        if (!group.find() || !sameCluster || !KafkaConsumerGroups.isValid(prefix, group.group(1))
+                || group.group(1).equals(source.consumerGroup())) {
+            return selections;
+        }
+        String kept = group.group(1);
+        return selections.stream().map(selection -> selection == source ? selection.withConsumerGroup(kept)
+                : selection).collect(Collectors.toList());
     }
 
     private static String describeConnections(List<ConnectionSelection> connections) {

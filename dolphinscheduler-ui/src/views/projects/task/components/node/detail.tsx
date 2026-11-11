@@ -32,6 +32,7 @@ import { useTaskNodeStore } from '@/store/project/task-node'
 import AiChatPanel from '@/components/ai-assistant/chat-panel'
 import SeatunnelContextBar from './seatunnel-ai/context-bar'
 import AiDiffPanel from '@/components/ai-assistant/diff-panel'
+import FieldLineageModal from '@/components/ai-assistant/field-lineage-modal'
 import { useAiStatus } from '@/components/ai-assistant/use-ai-status'
 import { useSeatunnelAi } from './seatunnel-ai/use-seatunnel-ai'
 import { NButton } from 'naive-ui'
@@ -152,6 +153,9 @@ const NodeDetail = defineComponent({
         <AiDiffPanel
           original={model.useCustom ? model.rawScript || '' : ''}
           proposal={proposal}
+          projectCode={projectCode}
+          taskCode={data.code}
+          connections={seatunnelAi.connections.toContext()}
           onAccept={(script: string) => seatunnelAi.accept(script)}
           onReject={() => seatunnelAi.reject()}
         />
@@ -166,8 +170,19 @@ const NodeDetail = defineComponent({
       scriptHistory.close()
       window.$message.info(t('project.node.history_restored'))
     }
+    // The fields of the script in the editor from the sources to the sinks, in a dialog
+    const lineageVisible = ref(false)
     const renderScriptHeader = () => (
       <div class={styles.toolbar}>
+        {seatunnelAiEnabled.value ? (
+          <NButton
+            size='tiny'
+            secondary
+            onClick={() => (lineageVisible.value = true)}
+          >
+            {t('project.node.ai_lineage_button')}
+          </NButton>
+        ) : null}
         <NButton
           size='tiny'
           secondary
@@ -205,35 +220,48 @@ const NodeDetail = defineComponent({
     expose(formRef)
 
     return () => (
-      <Form
-        ref={formRef}
-        meta={{
-          model,
-          rules: rulesRef.value,
-          elements: elementsRef.value,
-          disabled: unref(readonly)
-        }}
-        layout={{
-          xGap: 10
-        }}
-        splitPaths={splitPaths.value}
-        middle={seatunnelAiEnabled.value ? renderAiChat : undefined}
-        middlePaths={['name']}
-        collapsibleSettings={
-          seatunnelAiEnabled.value
-            ? {
-                title: t('project.node.settings_title'),
-                tip: t('project.node.settings_expand_tip')
-              }
-            : undefined
-        }
-        splitOverlay={
-          model.taskType === 'SEATUNNEL' ? renderSplitOverlay : undefined
-        }
-        splitHeader={
-          model.taskType === 'SEATUNNEL' ? renderScriptHeader : undefined
-        }
-      />
+      <>
+        <Form
+          ref={formRef}
+          meta={{
+            model,
+            rules: rulesRef.value,
+            elements: elementsRef.value,
+            disabled: unref(readonly)
+          }}
+          layout={{
+            xGap: 10
+          }}
+          splitPaths={splitPaths.value}
+          middle={seatunnelAiEnabled.value ? renderAiChat : undefined}
+          middlePaths={['name']}
+          collapsibleSettings={
+            seatunnelAiEnabled.value
+              ? {
+                  title: t('project.node.settings_title'),
+                  tip: t('project.node.settings_expand_tip')
+                }
+              : undefined
+          }
+          splitOverlay={
+            model.taskType === 'SEATUNNEL' ? renderSplitOverlay : undefined
+          }
+          splitHeader={
+            model.taskType === 'SEATUNNEL' ? renderScriptHeader : undefined
+          }
+        />
+        {seatunnelAiEnabled.value ? (
+          <FieldLineageModal
+            show={lineageVisible.value}
+            onUpdate:show={(value: boolean) => (lineageVisible.value = value)}
+            script={model.useCustom ? model.rawScript || '' : ''}
+            connections={seatunnelAi.connections.toContext()}
+            projectCode={projectCode}
+            taskCode={data.code}
+            of='editor'
+          />
+        ) : null}
+      </>
     )
   }
 })

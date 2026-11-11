@@ -122,6 +122,38 @@ public class SinkSchemaHintTest {
     }
 
     @Test
+    public void testTimesWithATimeZone() {
+        ConnectionSelection accounts = new ConnectionSelection(Role.SOURCE, KAFKA, List.of("accounts"), null, null,
+                null, List.of(new ObjectDescription("accounts", "json", List.of(
+                        new DescribedField("Login", "int", false, false, "900000", null),
+                        new DescribedField("Registration", "string", false, false, "\"2026-10-06T12:32:04Z\"",
+                                "looks like timestamp with time zone (ISO 8601): declare it string")),
+                        null, "", List.of())));
+        ConnectionSelection table = new ConnectionSelection(Role.SINK, MYSQL, List.of("dw.accounts"), null, null,
+                null, List.of(new ObjectDescription("dw.accounts", "table", List.of(
+                        new DescribedField("login", "BIGINT", false, true, "", ""),
+                        new DescribedField("registration", "DATETIME", true, false, "", "")), null, "", List.of())));
+        String hint = SinkSchemaHint.render(List.of(accounts, table));
+        Assertions.assertTrue(hint.contains("    Registration = \"string\"\n"), hint);
+        Assertions.assertTrue(hint.contains("Registration (values with a time zone): keep \"string\""), hint);
+        Assertions.assertTrue(hint.contains("PARSEDATETIME(LEFT(REPLACE(Registration, 'T', ' '), 19), "
+                + "'yyyy-MM-dd HH:mm:ss') AS registration"), hint);
+    }
+
+    @Test
+    public void testIngestionDatetime() {
+        ConnectionSelection withIngestion = new ConnectionSelection(Role.SINK, MYSQL, List.of("dw.orders"), null, null,
+                null, List.of(new ObjectDescription("dw.orders", "table", List.of(
+                        new DescribedField("id", "BIGINT", false, true, "", ""),
+                        new DescribedField("ingestion_datetime", "DATETIME", true, false, "", "")),
+                        null, "", List.of())));
+        String hint = SinkSchemaHint.render(List.of(topic(), withIngestion));
+        Assertions.assertTrue(hint.contains("NOW() AS ingestion_datetime FROM"), hint);
+        Assertions.assertFalse(hint.contains("ingestion_datetime DATETIME"), hint);
+        Assertions.assertFalse(hint.contains("    ingestion_datetime ="), hint);
+    }
+
+    @Test
     public void testNoSchemaWithoutAnExistingTable() {
         Assertions.assertEquals("", SinkSchemaHint.render(List.of(topic(), table("orders_new"))));
         Assertions.assertEquals("", SinkSchemaHint.render(List.of(table(null))));

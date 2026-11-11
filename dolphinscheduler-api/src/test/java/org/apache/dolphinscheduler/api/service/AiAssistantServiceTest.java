@@ -28,6 +28,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import org.apache.dolphinscheduler.ai.config.AiProperties;
+import org.apache.dolphinscheduler.ai.connection.ConnectionType;
+import org.apache.dolphinscheduler.ai.connection.DescribedField;
+import org.apache.dolphinscheduler.ai.connection.FieldLineage;
+import org.apache.dolphinscheduler.ai.connection.ObjectDescription;
+import org.apache.dolphinscheduler.ai.connection.SeatunnelConnection;
 import org.apache.dolphinscheduler.ai.schedule.ScheduleAssistant;
 import org.apache.dolphinscheduler.ai.seatunnel.agent.SeatunnelConfigAgent;
 import org.apache.dolphinscheduler.ai.seatunnel.validation.SeatunnelEngineChecker;
@@ -38,7 +43,10 @@ import org.apache.dolphinscheduler.api.dto.ai.AiConversationVO;
 import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestRequest;
 import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestionVO;
 import org.apache.dolphinscheduler.api.dto.ai.SeatunnelAiChatRequest;
+import org.apache.dolphinscheduler.api.dto.ai.SeatunnelLineageRequest;
+import org.apache.dolphinscheduler.api.dto.seatunnel.ConnectionContextRequest;
 import org.apache.dolphinscheduler.api.enums.Status;
+import org.apache.dolphinscheduler.api.exceptions.ServiceException;
 import org.apache.dolphinscheduler.api.service.impl.AiAssistantServiceImpl;
 import org.apache.dolphinscheduler.api.service.seatunnel.SeatunnelConnectionService;
 import org.apache.dolphinscheduler.common.utils.JSONUtils;
@@ -50,6 +58,7 @@ import org.apache.dolphinscheduler.dao.repository.UserDao;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -93,6 +102,63 @@ public class AiAssistantServiceTest {
         request.setProjectCode(100L);
         request.setUserInput(input);
         return request;
+    }
+
+    @Test
+    public void testLineage() {
+        // the assistant does not need to be enabled, the user only needs to read the project
+        SeatunnelLineageRequest request = new SeatunnelLineageRequest();
+        request.setProjectCode(100L);
+        request.setTaskCode(7L);
+        request.setScript("source { FakeSource { plugin_output = \"t\", schema = { fields { id = bigint } } } }\n"
+                + "sink { Console { plugin_input = \"t\" } }");
+        request.setConnections(new ConnectionContextRequest());
+        FieldLineage lineage = service.seatunnelLineage(user, request);
+        Assertions.assertEquals(1, lineage.sinks().size());
+        Assertions.assertEquals("id", lineage.sinks().get(0).columns().get(0).column());
+        Assertions.assertEquals("FakeSource", lineage.sinks().get(0).columns().get(0).source().plugin());
+        verify(projectService).checkProjectAndAuthThrowException(eq(user), eq(100L), eq(WORKFLOW_DEFINITION));
+        verify(connectionService).resolve(eq(user), any(), eq(7L));
+        // an empty script: nothing, the connections are not resolved
+        request.setScript(" ");
+        Assertions.assertEquals(0, service.seatunnelLineage(user, request).sinks().size());
+        verify(connectionService, times(1)).resolve(any(), any(), any());
+    }
+
+    @Test
+    public void testLineageReadsTheTableOfTheSink() {
+        // a sink which references a registered connection: its table is read, all its columns are listed
+        SeatunnelConnection pg = new SeatunnelConnection("pg", "PG", ConnectionType.POSTGRESQL,
+                Map.of("host", "pg", "port", "5432", "database", "dw", "username", "u"), Map.of("password", "p"));
+        when(connectionService.allConnections()).thenReturn(List.of(pg));
+        when(connectionService.describe(any(), eq("pg"), eq("public.t"))).thenReturn(new ObjectDescription(
+                "public.t", "table", List.of(
+                        new DescribedField("id", "int8", false, true, "", ""),
+                        new DescribedField("created_at", "timestamp", true, false, "", "", true),
+                        new DescribedField("remark", "varchar", true, false, "", "")),
+                null, "", List.of()));
+        SeatunnelLineageRequest request = new SeatunnelLineageRequest();
+        request.setProjectCode(100L);
+        request.setScript("source { FakeSource { plugin_output = \"t\", schema = { fields { id = bigint } } } }\n"
+                + "sink { Jdbc { plugin_input = \"t\", url = \"jdbc:postgresql://pg:5432/dw\", "
+                + "password = \"${stconn.pg.password}\", query = \"insert into public.t (id) values (?)\" } }");
+        FieldLineage.SinkLineage sink = service.seatunnelLineage(user, request).sinks().get(0);
+        Assertions.assertTrue(sink.existingTable());
+        Assertions.assertEquals(List.of("id", "created_at", "remark"), sink.columns().stream()
+                .map(FieldLineage.ColumnMapping::column).collect(Collectors.toList()));
+        Assertions.assertEquals(FieldLineage.Status.DEFAULTED, sink.columns().get(1).status());
+        Assertions.assertEquals(FieldLineage.Status.MISSING_OPTIONAL, sink.columns().get(2).status());
+        // read once while the user edits the script
+        service.seatunnelLineage(user, request);
+        verify(connectionService, times(1)).describe(any(), eq("pg"), eq("public.t"));
+        // a table which can not be read: told in the notes, the fields reaching the sink are listed
+        request.setScript(request.getScript().replace("public.t", "public.u"));
+        when(connectionService.describe(any(), eq("pg"), eq("public.u")))
+                .thenThrow(new ServiceException(Status.SEATUNNEL_CONNECTION_NOT_AUTHORIZED, "pg"));
+        FieldLineage lineage = service.seatunnelLineage(user, request);
+        Assertions.assertFalse(lineage.sinks().get(0).existingTable());
+        Assertions.assertTrue(lineage.notes().stream().anyMatch(note -> note.contains("the columns of public.u can "
+                + "not be read with the connection pg")), lineage.notes().toString());
     }
 
     @Test

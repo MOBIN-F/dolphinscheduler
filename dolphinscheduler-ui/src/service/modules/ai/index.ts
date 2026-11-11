@@ -23,7 +23,9 @@ import type {
   ConnectionContextReq,
   SavedMessage,
   ScheduleSuggestReq,
-  ScheduleSuggestion
+  ScheduleSuggestion,
+  FieldLineage,
+  SeatunnelLineageReq
 } from './types'
 
 export function getAiStatus(): Promise<AiStatus> {
@@ -79,4 +81,18 @@ export function suggestSchedule(
     data: JSON.stringify(data),
     timeout: 60000
   }) as unknown as Promise<ScheduleSuggestion>
+}
+
+/**
+ * The fields of a SeaTunnel config from the sources to the sinks, the config is only parsed
+ */
+export function getSeatunnelLineage(
+  data: SeatunnelLineageReq
+): Promise<FieldLineage> {
+  return axios({
+    url: '/ai/seatunnel/lineage',
+    method: 'post',
+    headers: { 'Content-Type': 'application/json' },
+    data: JSON.stringify(data)
+  }) as unknown as Promise<FieldLineage>
 }

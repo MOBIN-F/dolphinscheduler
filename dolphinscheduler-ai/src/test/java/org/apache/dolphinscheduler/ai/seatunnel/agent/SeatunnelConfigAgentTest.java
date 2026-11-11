@@ -320,4 +320,36 @@ public class SeatunnelConfigAgentTest {
         Assertions.assertTrue(script.contains("      FROM t\n      WHERE id > 0\n    \"\"\"\n"), script);
         Assertions.assertTrue(listener.proposal.valid(), listener.proposal.localValidation().describe());
     }
+
+    @Test
+    public void testKeepConsumerGroupOfTheScript() {
+        org.apache.dolphinscheduler.ai.connection.SeatunnelConnection kafka =
+                new org.apache.dolphinscheduler.ai.connection.SeatunnelConnection("kafka_mt", "MT",
+                        org.apache.dolphinscheduler.ai.connection.ConnectionType.KAFKA,
+                        java.util.Map.of("bootstrap_servers", "k1:9096", "consumer_group_prefix", "cg-sn-datalake-"),
+                        java.util.Map.of());
+        org.apache.dolphinscheduler.ai.connection.ConnectionSelection selection =
+                new org.apache.dolphinscheduler.ai.connection.ConnectionSelection(
+                        org.apache.dolphinscheduler.ai.connection.ConnectionType.Role.SOURCE, kafka,
+                        java.util.List.of("mt4_trade_record"), null, null, null, java.util.List.of(),
+                        "cg-sn-datalake-mt4_trade_record-ds1874");
+        String script = "source {\n  Kafka {\n    bootstrap.servers = \"k1:9096\"\n"
+                + "    consumer.group = \"cg-sn-datalake-ds-1874-1229\"\n"
+                + "    kafka.config = { sasl.jaas.config = \"x password=\\\"${stconn.kafka_mt.sasl_password}\\\";\" }\n"
+                + "  }\n}\nsink { Console {} }";
+        // the job keeps the group of its offsets
+        Assertions.assertEquals("cg-sn-datalake-ds-1874-1229", SeatunnelConfigAgent
+                .keepConsumerGroups(java.util.List.of(selection), script).get(0).consumerGroup());
+        // a group which is not authorized, another cluster, no script: the group of the task
+        Assertions.assertEquals("cg-sn-datalake-mt4_trade_record-ds1874", SeatunnelConfigAgent
+                .keepConsumerGroups(java.util.List.of(selection), script.replace("cg-sn-datalake-ds-1874-1229",
+                        "other-group"))
+                .get(0).consumerGroup());
+        Assertions.assertEquals("cg-sn-datalake-mt4_trade_record-ds1874", SeatunnelConfigAgent
+                .keepConsumerGroups(java.util.List.of(selection), script.replace("k1:9096", "k2:9096")
+                        .replace("stconn.kafka_mt", "stconn.other"))
+                .get(0).consumerGroup());
+        Assertions.assertEquals("cg-sn-datalake-mt4_trade_record-ds1874", SeatunnelConfigAgent
+                .keepConsumerGroups(java.util.List.of(selection), "").get(0).consumerGroup());
+    }
 }

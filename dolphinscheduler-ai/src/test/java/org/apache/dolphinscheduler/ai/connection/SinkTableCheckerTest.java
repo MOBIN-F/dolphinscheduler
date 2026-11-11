@@ -163,9 +163,13 @@ public class SinkTableCheckerTest {
         Assertions.assertEquals(List.of(), errors(expression, orders("")));
         Assertions.assertEquals(List.of(), errors(kafka("extra = string")
                 + SINK.replace("\"orders\"", "\"${table_name}\""), orders("")));
-        Assertions.assertEquals(List.of(), errors(kafka("extra = string")
+        // an insert written by hand: the columns are not checked, the field is written to note by its position
+        List<String> insert = errors(kafka("extra = string")
                 + SINK.replace("generate_sink_sql = true", "query = \"insert into orders(note) values(?)\""),
-                orders("")));
+                orders(""));
+        Assertions.assertEquals(1, insert.size(), String.join("\n", insert));
+        has(insert, "WARNING");
+        has(insert, "by their position, some names differ: extra -> note");
     }
 
     /**
@@ -440,6 +444,89 @@ public class SinkTableCheckerTest {
         // a string into a DATETIME column straight from the source
         has(errors(kafka("id = bigint, created_at = string") + EVENTS_SINK, events()),
                 "convert it in a Sql transform: PARSEDATETIME(created_at, 'yyyy-MM-dd HH:mm:ss') AS created_at");
+    }
+
+    private static ConnectionSelection accounts() {
+        SeatunnelConnection kafka = new SeatunnelConnection("k", "K", ConnectionType.KAFKA,
+                Map.of("bootstrap.servers", "k:9092"), Map.of());
+        return new ConnectionSelection(Role.SOURCE, kafka, List.of("accounts"), null, null, null,
+                List.of(new ObjectDescription("accounts", "json", List.of(
+                        new DescribedField("data", "object", false, false, null, null),
+                        new DescribedField("data.Login", "int", false, false, "900000", null),
+                        new DescribedField("data.Registration", "string", false, false, "\"2026-10-06T12:32:04Z\"",
+                                "looks like timestamp with time zone (ISO 8601): declare it string"),
+                        new DescribedField("data.Created", "string", false, false, "\"2026-10-06 12:32:04\"",
+                                "looks like timestamp yyyy-MM-dd HH:mm:ss"),
+                        new DescribedField("data.Updated", "string", false, false, "\"2026-10-06\"",
+                                "mixed formats")),
+                        null, "", List.of())));
+    }
+
+    private static String accountsConfig(String fields) {
+        return "env { job.mode = \"STREAMING\" }\nsource {\n  Kafka {\n    topic = \"accounts\"\n"
+                + "    plugin_output = \"raw\"\n    format = json\n    schema { fields { data { " + fields
+                + " } } }\n  }\n}\nsink { Console { plugin_input = \"raw\" } }";
+    }
+
+    @Test
+    public void testTimesWithATimeZone() {
+        // the job failed: Text '2026-10-06T12:32:04Z' could not be parsed, unparsed text found at index 19
+        List<String> issues = errors(accountsConfig("Login = int, Registration = timestamp"), accounts());
+        Assertions.assertEquals(1, issues.size(), String.join("\n", issues));
+        has(issues, "ERROR");
+        has(issues, "the values of 'data.Registration' have a time zone");
+        has(issues, "declare it \"string\" in the schema and convert it in a Sql transform: "
+                + "PARSEDATETIME(LEFT(REPLACE(data.Registration, 'T', ' '), 19), 'yyyy-MM-dd HH:mm:ss') "
+                + "AS Registration");
+        // declared string: nothing
+        Assertions.assertEquals(List.of(), errors(accountsConfig("Login = int, Registration = string"),
+                accounts()));
+        // a timestamp without a time zone is parsed by SeaTunnel
+        Assertions.assertEquals(List.of(), errors(accountsConfig("Created = timestamp"), accounts()));
+        // several formats
+        has(errors(accountsConfig("Updated = date"), accounts()), "the values of 'data.Updated' have several formats");
+        // without the samples: not guessed
+        Assertions.assertEquals(List.of(), errors(accountsConfig("Registration = timestamp")));
+    }
+
+    /**
+     * id BIGINT, amount DECIMAL(12,4), ingestion_datetime DATETIME
+     */
+    private static ConnectionSelection ingested() {
+        return new ConnectionSelection(Role.SINK, MYSQL, List.of("dw.events"), null, null, null,
+                List.of(new ObjectDescription("dw.events", "table", List.of(
+                        new DescribedField("id", "BIGINT", false, true, "", ""),
+                        new DescribedField("amount", "DECIMAL(12,4)", true, false, "", ""),
+                        new DescribedField("ingestion_datetime", "DATETIME", true, false, "", "")),
+                        null, "", List.of())));
+    }
+
+    @Test
+    public void testIngestionDatetime() {
+        // not written: the time of the write is added by the job
+        List<String> missing = errors(kafka("id = bigint, amount = \"decimal(12, 4)\"") + EVENTS_SINK, ingested());
+        has(missing, "the table dw.events has the column ingestion_datetime, the time of the write: add NOW() AS "
+                + "ingestion_datetime to the Sql transform");
+        // SELECT *, NOW() AS ingestion_datetime
+        String withNow = kafkaSql("id = bigint, amount = \"decimal(12, 4)\"",
+                "SELECT *, NOW() AS ingestion_datetime FROM raw");
+        Assertions.assertEquals(List.of(), errors(withNow, ingested()));
+        // a custom query: the column with its ?
+        String custom = withNow.replace("generate_sink_sql = true", "query = \"insert into events (id, amount) "
+                + "values (?, ?)\"");
+        has(errors(custom, ingested()), "and the column with its ? to the INSERT of the query");
+        String withColumn = withNow.replace("generate_sink_sql = true", "query = \"insert into events (id, amount, "
+                + "ingestion_datetime) values (?, ?, ?)\"");
+        Assertions.assertEquals(List.of(), errors(withColumn, ingested()).stream()
+                .filter(issue -> issue.contains("ingestion_datetime")).collect(Collectors.toList()));
+        // the field mapping: computed by the transform
+        FieldLineage.ColumnMapping column = SinkTableChecker.lineage(withNow, List.of(ingested())).sinks().get(0)
+                .columns().stream().filter(item -> item.column().equals("ingestion_datetime")).findFirst()
+                .orElseThrow();
+        Assertions.assertEquals(FieldLineage.Status.CONVERTED, column.status());
+        Assertions.assertNull(column.source());
+        Assertions.assertEquals("NOW()", column.steps().get(0).expression());
+        Assertions.assertEquals("timestamp", column.fieldType());
     }
 
     @Test

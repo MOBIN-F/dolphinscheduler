@@ -17,11 +17,13 @@
 
 package org.apache.dolphinscheduler.api.service;
 
+import org.apache.dolphinscheduler.ai.connection.FieldLineage;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationRequest;
 import org.apache.dolphinscheduler.api.dto.ai.AiConversationVO;
 import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestRequest;
 import org.apache.dolphinscheduler.api.dto.ai.ScheduleSuggestionVO;
 import org.apache.dolphinscheduler.api.dto.ai.SeatunnelAiChatRequest;
+import org.apache.dolphinscheduler.api.dto.ai.SeatunnelLineageRequest;
 import org.apache.dolphinscheduler.dao.entity.User;
 
 import java.util.Map;
@@ -56,6 +58,12 @@ public interface AiAssistantService {
      * Stops a chat request of the user, nothing when it is not found
      */
     void cancelSeatunnelChat(User loginUser, String turnId);
+
+    /**
+     * The fields of a SeaTunnel config from the sources to the sinks: the columns of each sink, the source fields
+     * writing them and the transforms on the way. The config is only parsed, the LLM is not called.
+     */
+    FieldLineage seatunnelLineage(User loginUser, SeatunnelLineageRequest request);
 
     /**
      * Query the saved conversation of a task, it is shared by the editors of the task.

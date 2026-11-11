@@ -57,6 +57,14 @@ public record SeatunnelChatRequest(List<ChatTurn> history, String userInput, Str
         return connections == null ? List.of() : connections;
     }
 
+    /**
+     * @return the same request with other connections, e.g. with the consumer group the script already uses
+     */
+    public SeatunnelChatRequest withConnections(List<ConnectionSelection> other) {
+        return new SeatunnelChatRequest(history, userInput, currentScript, context, other, references,
+                connectionBackend, taskCode);
+    }
+
     public Map<String, String> references() {
         return references == null ? Map.of() : references;
     }

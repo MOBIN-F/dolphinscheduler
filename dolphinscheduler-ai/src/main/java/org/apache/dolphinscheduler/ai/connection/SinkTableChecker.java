@@ -24,10 +24,13 @@ import org.apache.dolphinscheduler.ai.seatunnel.validation.ValidationIssue;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -61,6 +64,10 @@ public final class SinkTableChecker {
     private static final String PART = "(?:`[^`]+`|\"[^\"]+\"|[\\w$]+)";
     private static final Pattern PATH = Pattern.compile("^" + PART + "(?:\\s*\\.\\s*" + PART + ")*$");
     private static final Pattern PATH_PART = Pattern.compile(PART);
+    /** A field path in an expression, not the name of a function */
+    private static final Pattern REFERENCE =
+            Pattern.compile("(?<![\\w`.$])(" + PART + "(?:\\s*\\.\\s*" + PART + ")*)(?![\\w`$])(?!\\s*[(.])");
+    private static final int MAX_EXPRESSION = 200;
     private static final Pattern DECIMAL_TYPE =
             Pattern.compile("(?i)^(?:decimal|numeric)\\s*\\(\\s*(\\d+)\\s*(?:,\\s*(\\d+)\\s*)?\\)");
     /** The transforms which keep the fields of their input */
@@ -80,14 +87,19 @@ public final class SinkTableChecker {
      *
      * @param declared the type is written in the config: the schema of the source or a CAST
      */
-    record Field(String name, String type, List<Field> children, boolean declared) {
+    record Field(String name, String type, List<Field> children, boolean declared, FieldLineage.SourceField origin,
+            List<FieldLineage.Step> steps) {
 
         Field(String name, String type) {
-            this(name, type, null, false);
+            this(name, type, null, false, null, List.of());
         }
 
         Field(String name, String type, List<Field> children) {
-            this(name, type, children, false);
+            this(name, type, children, false, null, List.of());
+        }
+
+        Field(String name, String type, List<Field> children, boolean declared) {
+            this(name, type, children, declared, null, List.of());
         }
 
         static Field declared(String name, String type, List<Field> children) {
@@ -98,13 +110,35 @@ public final class SinkTableChecker {
          * @return the same field with another name, e.g. after a rename
          */
         Field withName(String other) {
-            return new Field(other, type, children, declared);
+            return new Field(other, type, children, declared, origin, steps);
+        }
+
+        /**
+         * @return the field after a step of a transform, e.g. a rename or a conversion
+         */
+        Field then(String newName, String newType, boolean newDeclared, FieldLineage.Step step) {
+            List<FieldLineage.Step> all = new ArrayList<>(steps);
+            all.add(step);
+            return new Field(newName, newType, Objects.equals(newType, type) ? children : null, newDeclared, origin,
+                    all);
+        }
+
+        /**
+         * @return a field computed by a transform, without a source field
+         */
+        static Field computed(String name, String type, boolean declared, FieldLineage.Step step) {
+            return new Field(name, type, null, declared, null, List.of(step));
         }
     }
 
+    /**
+     * @param connections the keys of the registered connections the plugin references, {@code ${stconn.<key>...}}
+     */
     private record Plugin(String section, String name, Config config, String location, List<String> inputs,
-                          List<String> outputs) {
+                          List<String> outputs, List<String> connections) {
     }
+
+    private static final Pattern CONNECTION_REFERENCE = Pattern.compile("\\$\\{stconn\\.([\\w-]+)\\.");
 
     private SinkTableChecker() {
     }
@@ -114,16 +148,8 @@ public final class SinkTableChecker {
         if (selections == null) {
             selections = List.of();
         }
-        List<Plugin> plugins = new ArrayList<>();
-        try {
-            // The task parameters may be unquoted, they are not resolved
-            String text = PARAMETER.matcher(configText).replaceAll(TOKEN);
-            for (PluginBlock block : HoconValidator.extractBlocks(text)) {
-                Config config = ConfigFactory.parseString(block.body());
-                plugins.add(new Plugin(block.section(), block.name(), config, block.location(),
-                        labels(config, INPUT_KEYS), labels(config, OUTPUT_KEYS)));
-            }
-        } catch (ConfigException e) {
+        List<Plugin> plugins = parse(configText);
+        if (plugins == null) {
             // The syntax errors are reported by the local validation
             return issues;
         }
@@ -140,6 +166,34 @@ public final class SinkTableChecker {
                 }
             }
         }
+        // The times with a time zone declared as timestamp, the json format of SeaTunnel can not parse them
+        for (Plugin source : plugins) {
+            if (source.section().equals("source")) {
+                List<Config> schemas = new ArrayList<>(configList(source.config(), "tables_configs"));
+                schemas.add(source.config());
+                for (Config schema : schemas) {
+                    List<Field> declared = schemaFields(schema);
+                    if (declared != null) {
+                        checkZonedTimestamps(source, declared, List.of(), notes, issues);
+                    }
+                }
+            }
+        }
+        for (Plugin sink : plugins) {
+            String query = sink.section().equals("sink") ? string(sink.config(), "query") : null;
+            List<Field> fields = query == null ? null : upstream(sink, plugins, sourceTables, 0);
+            if (fields != null) {
+                checkCustomQuery(sink, query, fields, issues);
+            }
+            // the time of the write in the INSERT of a custom query
+            Insert insert = query == null ? null : parseInsert(query);
+            ObjectDescription table = insert == null ? null : targetTable(insert.table(), selections);
+            String ingestion = table == null ? null : ConnectionSelection.ingestionColumn(List.of(table));
+            if (ingestion != null && insert.columns() != null
+                    && insert.columns().stream().noneMatch(column -> column.equalsIgnoreCase(ingestion))) {
+                issues.add(missingIngestion(sink, table.object(), ingestion));
+            }
+        }
         if (selections.stream().noneMatch(SinkTableChecker::checked)) {
             return issues;
         }
@@ -147,14 +201,7 @@ public final class SinkTableChecker {
             if (!sink.section().equals("sink")) {
                 continue;
             }
-            String table = string(sink.config(), "table");
-            if (table == null || table.contains(TOKEN)) {
-                continue;
-            }
-            ObjectDescription target = selections.stream().filter(SinkTableChecker::checked)
-                    .flatMap(selection -> selection.descriptions().stream())
-                    .filter(description -> lastPart(description.object()).equalsIgnoreCase(lastPart(table)))
-                    .findFirst().orElse(null);
+            ObjectDescription target = target(sink, selections);
             if (target == null) {
                 continue;
             }
@@ -167,9 +214,698 @@ public final class SinkTableChecker {
             List<Field> fields = upstream(sink, plugins, sourceTables, 0);
             if (fields != null) {
                 checkFields(sink, target, fields, notes, issues);
+                String ingestion = ConnectionSelection.ingestionColumn(List.of(target));
+                if (ingestion != null && fields.stream().noneMatch(field -> field.name().equals(ingestion))) {
+                    issues.add(missingIngestion(sink, target.object(), ingestion));
+                }
             }
         }
         return issues;
+    }
+
+    /**
+     * The fields of the config from the sources to the sinks, for the user: the columns of each sink with the source
+     * field writing them, the transforms on the way and whether the types fit. Nothing is connected, the structures
+     * come from the config and the descriptions of the selected objects.
+     */
+    public static FieldLineage lineage(String configText, List<ConnectionSelection> selections) {
+        List<ConnectionSelection> selected = selections == null ? List.of() : selections;
+        List<Plugin> plugins = parse(configText);
+        if (plugins == null) {
+            return new FieldLineage(List.of(), List.of("the config can not be parsed, fix its syntax first"));
+        }
+        List<ObjectDescription> sourceTables = selected.stream()
+                .filter(selection -> selection.role() == Role.SOURCE)
+                .flatMap(selection -> selection.descriptions().stream()).collect(Collectors.toList());
+        Map<String, String> formats = notes(sourceTables);
+        List<FieldLineage.SourceField> all = allSourceFields(plugins, sourceTables, selected);
+        List<String> notes = new ArrayList<>();
+        List<FieldLineage.SinkLineage> sinks = new ArrayList<>();
+        for (Plugin sink : plugins) {
+            if (!sink.section().equals("sink")) {
+                continue;
+            }
+            String query = string(sink.config(), "query");
+            boolean postgresStrings = Optional.ofNullable(string(sink.config(), "url"))
+                    .map(url -> url.toLowerCase(Locale.ROOT).contains("stringtype=unspecified")).orElse(false);
+            List<Field> fields = upstream(sink, plugins, sourceTables, 0);
+            if (fields == null) {
+                notes.add(sink.name() + " (" + sink.location() + "): " + unknownReason(sink, plugins, sourceTables));
+            }
+            if (query != null) {
+                sinks.add(customQueryLineage(sink, query, fields, selected, formats, postgresStrings, all, notes));
+                continue;
+            }
+            ObjectDescription target = target(sink, selected);
+            List<FieldLineage.ColumnMapping> columns = target != null
+                    ? mapColumns(target, fields, formats, postgresStrings)
+                    : fieldRows(fields);
+            List<FieldLineage.SourceField> unwritten = fields == null ? List.of() : unwritten(all, fields);
+            sinks.add(new FieldLineage.SinkLineage(sink.name(), sink.location(), written(sink),
+                    connection(sink), tableObject(sink, null), target != null, "columns", columns, unwritten,
+                    fields != null));
+        }
+        if (sinks.isEmpty()) {
+            notes.add("no sink found in the config");
+        }
+        return new FieldLineage(sinks, notes);
+    }
+
+    /** {@code INSERT INTO <table> [(<columns>)] VALUES (<values>)}, the clauses after it are kept */
+    private static final Pattern INSERT = Pattern.compile(
+            "(?is)^\\s*insert\\s+into\\s+([`\"\\w$.]+)\\s*(\\((.*?)\\))?\\s*values\\s*\\(");
+    private static final Pattern NAMED_PARAMETER = Pattern.compile("(?<![:\\w]):([A-Za-z_]\\w*)");
+
+    /**
+     * An INSERT of a custom query of a Jdbc sink.
+     *
+     * @param columns the columns, null without a column list
+     * @param values  the values, one per column
+     */
+    record Insert(String table, List<String> columns, List<String> values) {
+    }
+
+    /**
+     * @return the INSERT of a query, null for another statement or when it can not be read
+     */
+    static Insert parseInsert(String query) {
+        Matcher matcher = INSERT.matcher(query);
+        if (!matcher.find()) {
+            return null;
+        }
+        int open = matcher.end() - 1;
+        int close = closing(query, open);
+        if (close < 0) {
+            return null;
+        }
+        List<String> columns = matcher.group(3) == null ? null
+                : splitTopLevel(matcher.group(3)).stream().map(name -> name.trim().replaceAll("^[`\"]|[`\"]$", ""))
+                        .collect(Collectors.toList());
+        List<String> values = splitTopLevel(query.substring(open + 1, close)).stream().map(String::trim)
+                .collect(Collectors.toList());
+        return new Insert(matcher.group(1).replaceAll("[`\"]", ""), columns, values);
+    }
+
+    /**
+     * @return the index of the parenthesis closing the one at the index, -1 when there is none
+     */
+    private static int closing(String text, int open) {
+        int depth = 0;
+        char quote = 0;
+        for (int i = open; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (quote != 0) {
+                if (c == quote) {
+                    quote = 0;
+                }
+            } else if (c == '\'' || c == '"' || c == '`') {
+                quote = c;
+            } else if (c == '(') {
+                depth++;
+            } else if (c == ')' && --depth == 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * @return the number of {@code ?} of a SQL text, not the ones in the strings
+     */
+    private static int placeholders(String text) {
+        int count = 0;
+        char quote = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (quote != 0) {
+                if (c == quote) {
+                    quote = 0;
+                }
+            } else if (c == '\'' || c == '"' || c == '`') {
+                quote = c;
+            } else if (c == '?') {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * @return the {@code :name} parameters of a SQL text, not the ones in the strings nor the {@code ::type} casts
+     */
+    private static List<String> namedParameters(String text) {
+        Matcher matcher = NAMED_PARAMETER.matcher(text.replaceAll("'(?:[^']|'')*'", "''"));
+        List<String> names = new ArrayList<>();
+        while (matcher.find()) {
+            names.add(matcher.group(1));
+        }
+        return names;
+    }
+
+    /**
+     * The columns written by the custom query of a Jdbc sink. SeaTunnel binds the fields to the {@code ?} by their
+     * position, or to the {@code :name} by their name when the query has no {@code ?}.
+     */
+    private static FieldLineage.SinkLineage customQueryLineage(Plugin sink, String query, List<Field> fields,
+                                                               List<ConnectionSelection> selections,
+                                                               Map<String, String> formats, boolean postgresStrings,
+                                                               List<FieldLineage.SourceField> all, List<String> notes) {
+        // the same test as SeaTunnel
+        boolean positional = query.contains("?");
+        String binding = positional ? "positional" : "named";
+        Insert insert = parseInsert(query);
+        ObjectDescription target = insert == null ? null : targetTable(insert.table(), selections);
+        String table = insert == null ? written(sink) : insert.table();
+        if (fields == null) {
+            return new FieldLineage.SinkLineage(sink.name(), sink.location(), table, connection(sink),
+                    tableObject(sink, insert), target != null, binding, List.of(), List.of(), false);
+        }
+        Map<String, Field> byName = byName(fields);
+        List<FieldLineage.ColumnMapping> rows = new ArrayList<>();
+        Set<Field> bound = new HashSet<>();
+        Set<String> written = new HashSet<>();
+        if (insert == null) {
+            notes.add(sink.name() + " (" + sink.location() + "): the query is not an INSERT ... VALUES, the fields are "
+                    + "listed with their parameters, not with the columns");
+            int index = 0;
+            for (Field field : fields) {
+                index++;
+                String parameter = positional ? "?" + index : ":" + field.name();
+                boolean used = positional ? index <= placeholders(query)
+                        : namedParameters(query).contains(field.name());
+                Field step = field.then(field.name(), field.type(), field.declared(),
+                        new FieldLineage.Step(sink.name(), "bind", parameter, field.type()));
+                rows.add(new FieldLineage.ColumnMapping(parameter, null, null, false, false, step.origin(),
+                        step.steps(), step.type(), used ? FieldLineage.Status.CONVERTED
+                                : FieldLineage.Status.NOT_A_COLUMN,
+                        used ? null : "no parameter of the query gets it"));
+                if (used) {
+                    bound.add(field);
+                }
+            }
+        } else {
+            int next = 0;
+            for (int i = 0; i < insert.values().size(); i++) {
+                String value = insert.values().get(i);
+                String columnName = insert.columns() != null && i < insert.columns().size() ? insert.columns().get(i)
+                        : target != null && insert.columns() == null && i < target.fields().size()
+                                ? target.fields().get(i).name()
+                                : "#" + (i + 1);
+                written.add(columnName.toLowerCase(Locale.ROOT));
+                DescribedField column = target == null ? null : column(target, columnName);
+                Field field = null;
+                String parameter = null;
+                String note = null;
+                int count = placeholders(value);
+                List<String> names = namedParameters(value);
+                if (positional && count == 1) {
+                    parameter = "?" + (next + 1);
+                    field = next < fields.size() ? fields.get(next) : null;
+                    next++;
+                    if (field != null && !field.name().equalsIgnoreCase(columnName)) {
+                        note = "the field '" + field.name() + "' is written to the column '" + columnName
+                                + "' by its position, check the order";
+                    }
+                } else if (positional && count > 1) {
+                    // several parameters in one value: not derived
+                    next += count;
+                } else if (!positional && names.size() == 1) {
+                    parameter = ":" + names.get(0);
+                    field = byName.get(names.get(0).toLowerCase(Locale.ROOT));
+                }
+                if (parameter != null && field == null) {
+                    rows.add(new FieldLineage.ColumnMapping(columnName, column == null ? null : column.type(),
+                            column == null ? null : SeatunnelTypes.of(column.type()),
+                            column != null && column.primaryKey(), column != null && column.required(), null,
+                            List.of(), null, FieldLineage.Status.MISSING_REQUIRED, positional
+                                    ? "no field for the parameter " + parameter + ": " + fields.size()
+                                            + " fields reach the sink, the job fails"
+                                    : "no field " + parameter.substring(1) + ": the job fails when it starts"));
+                    continue;
+                }
+                if (field == null) {
+                    // a value computed by the query
+                    FieldLineage.Step step = new FieldLineage.Step(sink.name(), "expression",
+                            value.length() > MAX_EXPRESSION ? value.substring(0, MAX_EXPRESSION) + "..." : value,
+                            null);
+                    rows.add(new FieldLineage.ColumnMapping(columnName, column == null ? null : column.type(),
+                            column == null ? null : SeatunnelTypes.of(column.type()),
+                            column != null && column.primaryKey(), column != null && column.required(), null,
+                            List.of(step), null, FieldLineage.Status.CONVERTED, "computed by the query"));
+                    continue;
+                }
+                bound.add(field);
+                // the parameter in an expression, e.g. ?::timestamp, is converted by the database
+                boolean converted = !value.equals("?") && !value.startsWith(":");
+                Field step = field.then(field.name(), converted ? null : field.type(), field.declared(),
+                        new FieldLineage.Step(sink.name(), converted ? "convert" : "bind",
+                                converted ? value : parameter, null));
+                FieldLineage.ColumnMapping row = column != null
+                        ? judged(column, step, formats, postgresStrings, note)
+                        : new FieldLineage.ColumnMapping(columnName, null, null, false, false, step.origin(),
+                                step.steps(), step.type(), FieldLineage.Status.CONVERTED, note);
+                // another name at the same position: probably in the wrong order, the type problems first
+                if (note != null && (row.status() == FieldLineage.Status.OK
+                        || row.status() == FieldLineage.Status.CONVERTED)) {
+                    row = new FieldLineage.ColumnMapping(row.column(), row.columnType(), row.schemaType(),
+                            row.primaryKey(), row.required(), row.source(), row.steps(), row.fieldType(),
+                            FieldLineage.Status.NAME_MISMATCH, row.message());
+                }
+                rows.add(row);
+            }
+            if (positional && placeholders(query) > next) {
+                notes.add(sink.name() + " (" + sink.location() + "): the query has " + placeholders(query)
+                        + " parameters, " + next + " of them in the VALUES");
+            }
+            if (target != null) {
+                for (DescribedField column : target.fields()) {
+                    if (!written.contains(column.name().toLowerCase(Locale.ROOT))) {
+                        rows.add(missing(column, "not in the INSERT of the query"));
+                    }
+                }
+            }
+        }
+        for (Field field : fields) {
+            if (!bound.contains(field) && insert != null) {
+                rows.add(new FieldLineage.ColumnMapping(field.name(), null, null, false, false, field.origin(),
+                        field.steps(), field.type(), FieldLineage.Status.NOT_A_COLUMN, positional
+                                ? "no ? of the query for it: the parameters and the fields differ, the job fails"
+                                : "no :" + field.name() + " in the query, it is not written"));
+            }
+        }
+        List<Field> writtenFields = fields.stream().filter(bound::contains).collect(Collectors.toList());
+        return new FieldLineage.SinkLineage(sink.name(), sink.location(), table, connection(sink),
+                tableObject(sink, insert), target != null, binding, rows, unwritten(all, writtenFields), true);
+    }
+
+    /**
+     * @return the column of the table, the exact name first: PostgreSQL folds the names which are not quoted
+     */
+    private static DescribedField column(ObjectDescription table, String name) {
+        return table.fields().stream().filter(field -> field.name().equals(name)).findFirst()
+                .orElseGet(() -> table.fields().stream().filter(field -> field.name().equalsIgnoreCase(name))
+                        .findFirst().orElse(null));
+    }
+
+    /**
+     * @return the existing table of the given name with its structure, null when it is not known
+     */
+    private static ObjectDescription targetTable(String table, List<ConnectionSelection> selections) {
+        return selections.stream().filter(SinkTableChecker::checked)
+                .flatMap(selection -> selection.descriptions().stream())
+                .filter(description -> lastPart(description.object()).equalsIgnoreCase(lastPart(table)))
+                .findFirst().orElse(null);
+    }
+
+    private static ValidationIssue missingIngestion(Plugin sink, String table, String column) {
+        return ValidationIssue.error(sink.location(), "the table " + table + " has the column " + column + ", the "
+                + "time of the write: add NOW() AS " + column + " to the Sql transform (SELECT *, NOW() AS " + column
+                + " FROM ... without one)" + (string(sink.config(), "query") != null
+                        ? " and the column with its ? to the INSERT of the query"
+                        : ""));
+    }
+
+    /**
+     * The parameters of the custom query of a Jdbc sink: SeaTunnel binds the fields to the {@code ?} by their
+     * position, a different number fails the job; without {@code ?}, a {@code :name} which is not a field fails it.
+     */
+    private static void checkCustomQuery(Plugin sink, String query, List<Field> fields, List<ValidationIssue> issues) {
+        if (query.contains("?")) {
+            int count = placeholders(query);
+            if (count != fields.size()) {
+                issues.add(ValidationIssue.error(sink.location(), "the query has " + count + " ? but " + fields.size()
+                        + " fields reach the sink: SeaTunnel binds the fields to the ? by their position, write one ? "
+                        + "per field in their order (" + fields.stream().map(Field::name)
+                                .collect(Collectors.joining(", "))
+                        + ")"));
+                return;
+            }
+            Insert insert = parseInsert(query);
+            if (insert == null || insert.columns() == null) {
+                return;
+            }
+            List<String> moved = new ArrayList<>();
+            int next = 0;
+            for (int i = 0; i < insert.values().size() && i < insert.columns().size(); i++) {
+                int parameters = placeholders(insert.values().get(i));
+                if (parameters == 1 && next < fields.size()
+                        && !fields.get(next).name().equalsIgnoreCase(insert.columns().get(i))) {
+                    moved.add(fields.get(next).name() + " -> " + insert.columns().get(i));
+                }
+                next += parameters;
+            }
+            if (!moved.isEmpty()) {
+                issues.add(ValidationIssue.warning(sink.location(), "the fields are written to the columns of the "
+                        + "INSERT by their position, some names differ: " + String.join(", ", moved.subList(0,
+                                Math.min(5, moved.size())))
+                        + (moved.size() > 5 ? " ..." : "") + "; put the fields of the select list in the order of "
+                        + "the columns"));
+            }
+            return;
+        }
+        Set<String> names = fields.stream().map(Field::name).collect(Collectors.toSet());
+        List<String> unknown = namedParameters(query).stream().filter(name -> !names.contains(name)).distinct()
+                .collect(Collectors.toList());
+        if (!unknown.isEmpty()) {
+            issues.add(ValidationIssue.error(sink.location(), "the parameters " + unknown.stream()
+                    .map(name -> ":" + name).collect(Collectors.joining(", ")) + " of the query are not fields "
+                    + "reaching the sink, the job fails when it starts (fields: " + String.join(", ", names) + ")"));
+        }
+    }
+
+    /**
+     * @return the registered connection a sink uses, null when it references none or several
+     */
+    private static String connection(Plugin sink) {
+        return sink.connections().size() == 1 ? sink.connections().get(0) : null;
+    }
+
+    /**
+     * @return the table a Jdbc sink writes as {@code database.table} or {@code schema.table}, the name to read its
+     *         structure with; null when it is not known
+     */
+    private static String tableObject(Plugin sink, Insert insert) {
+        if (!sink.name().equalsIgnoreCase("Jdbc")) {
+            return null;
+        }
+        String table = insert != null ? insert.table() : string(sink.config(), "table");
+        if (table == null || table.contains(TOKEN)) {
+            return null;
+        }
+        List<String> parts = List.of(table.split("\\."));
+        if (parts.size() >= 2) {
+            return parts.get(parts.size() - 2) + "." + parts.get(parts.size() - 1);
+        }
+        String url = string(sink.config(), "url");
+        if (url != null && url.startsWith("jdbc:postgresql")) {
+            return "public." + table;
+        }
+        String database = string(sink.config(), "database");
+        return database == null || database.contains(TOKEN) ? null : database + "." + table;
+    }
+
+    /**
+     * @return the table, topic or path a sink writes, the task parameters as ${...}
+     */
+    private static String written(Plugin sink) {
+        for (String key : List.of("table", "topic", "path", "index", "database")) {
+            String value = string(sink.config(), key);
+            if (value != null) {
+                return value.replace(TOKEN, "${...}");
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The columns of an existing table: the field writing each of them and whether its type fits, then the fields
+     * which are not columns.
+     */
+    private static List<FieldLineage.ColumnMapping> mapColumns(ObjectDescription target, List<Field> fields,
+                                                               Map<String, String> formats,
+                                                               boolean postgresStrings) {
+        List<FieldLineage.ColumnMapping> rows = new ArrayList<>();
+        List<Field> left = fields == null ? new ArrayList<>() : new ArrayList<>(fields);
+        for (DescribedField column : target.fields()) {
+            String schemaType = SeatunnelTypes.of(column.type());
+            if (fields == null) {
+                rows.add(new FieldLineage.ColumnMapping(column.name(), column.type(), schemaType, column.primaryKey(),
+                        column.required(), null, List.of(), null, FieldLineage.Status.UNKNOWN,
+                        "the fields reaching the sink are not known"));
+                continue;
+            }
+            Field field = left.stream().filter(item -> item.name().equals(column.name())).findFirst().orElse(null);
+            if (field == null) {
+                Field other = left.stream().filter(item -> item.name().equalsIgnoreCase(column.name())).findFirst()
+                        .orElse(null);
+                if (other != null) {
+                    left.remove(other);
+                    rows.add(row(column, schemaType, other, FieldLineage.Status.NOT_A_COLUMN,
+                            "the field '" + other.name() + "' must have the exact name of the column"));
+                    continue;
+                }
+                rows.add(missing(column, "no field writes it"));
+                continue;
+            }
+            left.remove(field);
+            rows.add(judged(column, field, formats, postgresStrings, null));
+        }
+        for (Field field : left) {
+            rows.add(new FieldLineage.ColumnMapping(field.name(), null, null, false, false, field.origin(),
+                    field.steps(), field.type(), FieldLineage.Status.NOT_A_COLUMN,
+                    "not a column of " + target.object() + ": rename it to a column or do not write it"));
+        }
+        return rows;
+    }
+
+    /**
+     * @param postgresStrings PostgreSQL with stringtype=unspecified: it converts a string to the type of the column
+     * @param note            e.g. the field is written to the column by its position
+     * @return the column written by the field, whether its type fits
+     */
+    private static FieldLineage.ColumnMapping judged(DescribedField column, Field field, Map<String, String> formats,
+                                                     boolean postgresStrings, String note) {
+        String schemaType = SeatunnelTypes.of(column.type());
+        TypeVerdict verdict = typeVerdict(field, column);
+        if (postgresStrings && family(field.type(), false) == Family.STRING
+                && (verdict == TypeVerdict.INCOMPATIBLE || verdict == TypeVerdict.NOT_EXACT)) {
+            return row(column, schemaType, field, FieldLineage.Status.CONVERTED,
+                    join("the string is converted to " + column.type() + " by PostgreSQL (stringtype=unspecified)",
+                            note));
+        }
+        String message = null;
+        FieldLineage.Status status;
+        switch (verdict) {
+            case INCOMPATIBLE:
+                status = FieldLineage.Status.TYPE_MISMATCH;
+                String path = field.origin() == null ? SqlConversions.sqlName(field.name())
+                        : SqlConversions.sqlPath(List.of(field.origin().path().split("\\.")));
+                String conversion = schemaType == null ? null
+                        : SqlConversions.expression(path, field.type(), schemaType,
+                                formats.get(field.name().toLowerCase(Locale.ROOT)));
+                message = field.type() + " does not fit " + column.type()
+                        + (conversion == null ? "" : ", convert it: " + conversion);
+                break;
+            case NOT_EXACT:
+                status = FieldLineage.Status.TYPE_MISMATCH;
+                message = "write \"" + schemaType + "\", the schema type of the column, not " + field.type();
+                break;
+            case NARROWER:
+                status = FieldLineage.Status.TYPE_MISMATCH;
+                message = "larger values overflow or the decimals are cut";
+                break;
+            case UNKNOWN:
+                status = field.steps().isEmpty() ? FieldLineage.Status.UNKNOWN : FieldLineage.Status.CONVERTED;
+                break;
+            default:
+                status = field.steps().isEmpty() ? FieldLineage.Status.OK : FieldLineage.Status.CONVERTED;
+        }
+        return row(column, schemaType, field, status, join(message, note));
+    }
+
+    /**
+     * @return a column no field writes: a default value or a generated column is usually not written, NULL is written
+     *         to the other nullable ones, the not null ones fail the job
+     */
+    private static FieldLineage.ColumnMapping missing(DescribedField column, String why) {
+        FieldLineage.Status status;
+        String message;
+        if (column.hasDefault()) {
+            status = FieldLineage.Status.DEFAULTED;
+            message = why + ": it gets its default value (or it is generated), usually not written";
+        } else if (column.required()) {
+            status = FieldLineage.Status.MISSING_REQUIRED;
+            message = why + ": not null without a default, the job fails on every row";
+        } else {
+            status = FieldLineage.Status.MISSING_OPTIONAL;
+            message = why + ": it gets NULL";
+        }
+        return new FieldLineage.ColumnMapping(column.name(), column.type(), SeatunnelTypes.of(column.type()),
+                column.primaryKey(), column.required(), null, List.of(), null, status, message);
+    }
+
+    private static String join(String first, String second) {
+        return first == null ? second : second == null ? first : first + "; " + second;
+    }
+
+    private static FieldLineage.ColumnMapping row(DescribedField column, String schemaType, Field field,
+                                                  FieldLineage.Status status, String message) {
+        return new FieldLineage.ColumnMapping(column.name(), column.type(), schemaType, column.primaryKey(),
+                column.required(), field.origin(), field.steps(), field.type(), status, message);
+    }
+
+    /**
+     * @return the fields reaching a sink without a known table
+     */
+    private static List<FieldLineage.ColumnMapping> fieldRows(List<Field> fields) {
+        if (fields == null) {
+            return List.of();
+        }
+        return fields.stream().map(field -> new FieldLineage.ColumnMapping(field.name(), null, null, false, false,
+                field.origin(), field.steps(), field.type(),
+                field.type() == null && field.steps().isEmpty() ? FieldLineage.Status.UNKNOWN
+                        : field.steps().isEmpty() ? FieldLineage.Status.OK : FieldLineage.Status.CONVERTED,
+                null)).collect(Collectors.toList());
+    }
+
+    /**
+     * @return the fields of the sources: their schema or the selected tables, and the fields of the sampled messages
+     */
+    private static List<FieldLineage.SourceField> allSourceFields(List<Plugin> plugins,
+                                                                  List<ObjectDescription> sourceTables,
+                                                                  List<ConnectionSelection> selections) {
+        Map<String, FieldLineage.SourceField> all = new LinkedHashMap<>();
+        for (Plugin source : plugins) {
+            if (!source.section().equals("source")) {
+                continue;
+            }
+            List<Field> fields = sourceFields(source, sourceTables);
+            if (fields != null) {
+                for (FieldLineage.SourceField field : leaves(fields)) {
+                    all.putIfAbsent(field.path().toLowerCase(Locale.ROOT), field);
+                }
+            }
+        }
+        for (ConnectionSelection selection : selections) {
+            if (selection.role() != Role.SOURCE) {
+                continue;
+            }
+            for (ObjectDescription description : selection.descriptions()) {
+                List<String> names = description.fields().stream().map(DescribedField::name)
+                        .collect(Collectors.toList());
+                for (DescribedField field : description.fields()) {
+                    String name = field.name();
+                    // the leaves only, not in an array
+                    if (name.contains("[") || names.stream().anyMatch(other -> other.startsWith(name + "."))) {
+                        continue;
+                    }
+                    all.putIfAbsent(name.toLowerCase(Locale.ROOT),
+                            new FieldLineage.SourceField(selection.connector(), name, field.type()));
+                }
+            }
+        }
+        return new ArrayList<>(all.values());
+    }
+
+    /**
+     * @return the source fields of the fields, the nested ones of a row instead of the row
+     */
+    private static List<FieldLineage.SourceField> leaves(List<Field> fields) {
+        List<FieldLineage.SourceField> leaves = new ArrayList<>();
+        for (Field field : fields) {
+            if (field.children() != null && !field.children().isEmpty()) {
+                leaves.addAll(leaves(field.children()));
+            } else if (field.origin() != null) {
+                leaves.add(field.origin());
+            }
+        }
+        return leaves;
+    }
+
+    /**
+     * @return the source fields no field reaching the sink comes from
+     */
+    private static List<FieldLineage.SourceField> unwritten(List<FieldLineage.SourceField> all, List<Field> fields) {
+        Set<String> written = new HashSet<>();
+        for (Field field : fields) {
+            if (field.origin() != null) {
+                written.add(field.origin().path().toLowerCase(Locale.ROOT));
+            }
+        }
+        return all.stream().filter(source -> {
+            String path = source.path().toLowerCase(Locale.ROOT);
+            // a row written as a whole writes its fields
+            return written.stream().noneMatch(item -> item.equals(path) || path.startsWith(item + "."));
+        }).collect(Collectors.toList());
+    }
+
+    /**
+     * @return why the fields reaching a sink can not be derived
+     */
+    private static String unknownReason(Plugin sink, List<Plugin> plugins, List<ObjectDescription> sourceTables) {
+        Plugin plugin = sink;
+        for (int depth = 0; depth < 10; depth++) {
+            if (plugin.inputs().isEmpty()) {
+                long sources = plugins.stream().filter(item -> item.section().equals("source")).count();
+                boolean transforms = plugins.stream().anyMatch(item -> item.section().equals("transform"));
+                if (sources != 1 || transforms) {
+                    return "no plugin_input: with several plugins, set plugin_input to see the fields";
+                }
+                Plugin source = plugins.stream().filter(item -> item.section().equals("source")).findFirst().get();
+                return "the source " + source.name() + " has no schema and no selected table, its fields are not "
+                        + "known";
+            }
+            Plugin current = plugin;
+            String input = plugin.inputs().get(0);
+            Plugin producer = plugins.stream().filter(item -> item != current && item.outputs().contains(input))
+                    .findFirst().orElse(null);
+            if (producer == null) {
+                return "no plugin gives the plugin_input \"" + input + "\"";
+            }
+            if (producer.section().equals("source")) {
+                return "the source " + producer.name() + " has no schema and no selected table, its fields are not "
+                        + "known";
+            }
+            String name = producer.name().toLowerCase(Locale.ROOT);
+            boolean understood = KEEPING_FIELDS.contains(name)
+                    || Set.of("sql", "fieldmapper", "filter", "copy", "metadata").contains(name);
+            if (!understood) {
+                return "the transform " + producer.name() + " (" + producer.location() + ") is not understood, the "
+                        + "fields after it are not known";
+            }
+            if (upstream(producer, plugins, sourceTables, 0) != null) {
+                return "the transform " + producer.name() + " (" + producer.location() + ") can not be read"
+                        + (name.equals("sql") ? ": give every expression of the select list a name with AS" : "");
+            }
+            plugin = producer;
+        }
+        return "the fields can not be derived";
+    }
+
+    /**
+     * @return the plugins of the config, null when it can not be parsed
+     */
+    private static List<Plugin> parse(String configText) {
+        List<Plugin> plugins = new ArrayList<>();
+        try {
+            // The task parameters may be unquoted, they are not resolved
+            String text = PARAMETER.matcher(configText).replaceAll(TOKEN);
+            List<PluginBlock> blocks = HoconValidator.extractBlocks(text);
+            // the same blocks with the parameters, for the references to the connections
+            List<PluginBlock> raw = HoconValidator.extractBlocks(configText);
+            for (int i = 0; i < blocks.size(); i++) {
+                PluginBlock block = blocks.get(i);
+                Config config = ConfigFactory.parseString(block.body());
+                List<String> connections = new ArrayList<>();
+                if (raw.size() == blocks.size() && raw.get(i).name().equals(block.name())) {
+                    Matcher reference = CONNECTION_REFERENCE.matcher(raw.get(i).body());
+                    while (reference.find()) {
+                        if (!connections.contains(reference.group(1))) {
+                            connections.add(reference.group(1));
+                        }
+                    }
+                }
+                plugins.add(new Plugin(block.section(), block.name(), config, block.location(),
+                        labels(config, INPUT_KEYS), labels(config, OUTPUT_KEYS), connections));
+            }
+            return plugins;
+        } catch (ConfigException e) {
+            return null;
+        }
+    }
+
+    /**
+     * @return the existing table a sink writes, with its structure; null when it is not known
+     */
+    private static ObjectDescription target(Plugin sink, List<ConnectionSelection> selections) {
+        String table = string(sink.config(), "table");
+        if (table == null || table.contains(TOKEN)) {
+            return null;
+        }
+        return selections.stream().filter(SinkTableChecker::checked)
+                .flatMap(selection -> selection.descriptions().stream())
+                .filter(description -> lastPart(description.object()).equalsIgnoreCase(lastPart(table)))
+                .findFirst().orElse(null);
     }
 
     private static boolean checked(ConnectionSelection selection) {
@@ -209,6 +945,33 @@ public final class SinkTableChecker {
         }
     }
 
+    /** Whether the type of a field fits a column */
+    enum TypeVerdict {
+        OK, INCOMPATIBLE,
+        /** a type written in the config which is not the schema type of the column */
+        NOT_EXACT,
+        /** a decimal with more digits than the column */
+        NARROWER, UNKNOWN
+    }
+
+    static TypeVerdict typeVerdict(Field field, DescribedField column) {
+        Family from = family(field.type(), false);
+        Family to = family(column.type(), true);
+        if (from == null || to == null) {
+            return TypeVerdict.UNKNOWN;
+        }
+        if (!compatible(from, to)) {
+            return TypeVerdict.INCOMPATIBLE;
+        }
+        if (field.declared() && !exact(field.type(), column.type(), from, to)) {
+            return TypeVerdict.NOT_EXACT;
+        }
+        if (from == Family.DECIMAL && to == Family.DECIMAL && narrower(column.type(), field.type())) {
+            return TypeVerdict.NARROWER;
+        }
+        return TypeVerdict.OK;
+    }
+
     private static void checkFields(Plugin sink, ObjectDescription target, List<Field> fields,
                                     Map<String, String> notes, List<ValidationIssue> issues) {
         Map<String, DescribedField> columns = new LinkedHashMap<>();
@@ -235,7 +998,8 @@ public final class SinkTableChecker {
             Family to = family(column.type(), true);
             String schemaType = SeatunnelTypes.of(column.type());
             String type = schemaType == null ? "the type of the column" : "\"" + schemaType + "\"";
-            if (from != null && to != null && !compatible(from, to)) {
+            TypeVerdict verdict = typeVerdict(field, column);
+            if (verdict == TypeVerdict.INCOMPATIBLE) {
                 String conversion = schemaType == null ? null
                         : SqlConversions.expression(SqlConversions.sqlName(field.name()), field.type(), schemaType,
                                 notes.get(field.name().toLowerCase(Locale.ROOT)));
@@ -245,8 +1009,7 @@ public final class SinkTableChecker {
                         + "it in a Sql transform" + (conversion == null ? ""
                                 : ": " + conversion + " AS "
                                         + SqlConversions.sqlName(column.name()))));
-            } else if (from != null && to != null && field.declared()
-                    && !exact(field.type(), column.type(), from, to)) {
+            } else if (verdict == TypeVerdict.NOT_EXACT) {
                 // the type of the column, not the type guessed from the messages
                 boolean narrower =
                         from == Family.DECIMAL && to == Family.DECIMAL && narrower(column.type(), field.type());
@@ -255,7 +1018,7 @@ public final class SinkTableChecker {
                         + (narrower ? " (larger values overflow or the decimals are cut)" : "") + ": write " + type
                         + " (the schema type of the column) in the source schema, or in the CAST of the Sql "
                         + "transform"));
-            } else if (from == Family.DECIMAL && to == Family.DECIMAL && narrower(column.type(), field.type())) {
+            } else if (verdict == TypeVerdict.NARROWER) {
                 issues.add(ValidationIssue.warning(sink.location(), "the field '" + field.name() + "' is "
                         + field.type() + " but the column of " + target.object() + " is " + column.type()
                         + ": larger values overflow or the decimals are cut, CAST(" + field.name() + " AS "
@@ -297,6 +1060,48 @@ public final class SinkTableChecker {
             }
         });
         return notes;
+    }
+
+    /**
+     * The fields of a schema declared as timestamp / date / time whose sampled values have a time zone (e.g.
+     * 2026-10-06T12:32:04Z) or several formats: the json format of SeaTunnel 2.3.13 parses no time zone, the job fails
+     * on the first message. Only checked with the samples of the selected or described objects.
+     */
+    private static void checkZonedTimestamps(Plugin source, List<Field> fields, List<String> prefix,
+                                             Map<String, String> notes, List<ValidationIssue> issues) {
+        for (Field field : fields) {
+            List<String> path = new ArrayList<>(prefix);
+            path.add(field.name());
+            if (field.children() != null && !field.children().isEmpty()) {
+                checkZonedTimestamps(source, field.children(), path, notes, issues);
+                continue;
+            }
+            SqlConversions.Kind kind = SqlConversions.kind(field.type());
+            if (kind != SqlConversions.Kind.TIMESTAMP && kind != SqlConversions.Kind.DATE
+                    && kind != SqlConversions.Kind.TIME) {
+                continue;
+            }
+            String name = String.join(".", path);
+            String note = notes.get(name.toLowerCase(Locale.ROOT));
+            if (note == null) {
+                note = notes.get(field.name().toLowerCase(Locale.ROOT));
+            }
+            if (note == null) {
+                continue;
+            }
+            String target = kind.name().toLowerCase(Locale.ROOT);
+            if (note.contains("timestamp with time zone")) {
+                String conversion = SqlConversions.expression(SqlConversions.sqlPath(path), "string", target, note);
+                issues.add(ValidationIssue.error(source.location(), "the values of '" + name + "' have a time zone "
+                        + "(e.g. 2026-10-06T12:32:04Z): the json format of SeaTunnel can not parse them as " + target
+                        + ", the job fails on the first message; declare it \"string\" in the schema and convert it "
+                        + "in a Sql transform: " + conversion + " AS " + SqlConversions.sqlName(field.name())));
+            } else if (note.contains("mixed formats")) {
+                issues.add(ValidationIssue.error(source.location(), "the values of '" + name + "' have several "
+                        + "formats: the json format of SeaTunnel parses one format of " + target + " per field, the "
+                        + "job fails on the other ones; declare it \"string\" in the schema"));
+            }
+        }
     }
 
     /**
@@ -430,6 +1235,9 @@ public final class SinkTableChecker {
             return format.contains("yy") && format.contains("mm") ? "timestamp"
                     : format.contains("yy") ? "date" : format.contains("mm") ? "time" : null;
         }
+        if (text.toLowerCase(Locale.ROOT).matches("^(now\\s*\\(\\s*\\)|current_timestamp(\\s*\\(\\s*\\))?)$")) {
+            return "timestamp";
+        }
         if (text.toLowerCase(Locale.ROOT).matches("(?s)^from_unixtime\\s*\\(.*\\)$")) {
             return "string";
         }
@@ -501,15 +1309,15 @@ public final class SinkTableChecker {
         switch (name) {
             case "sql":
                 String query = string(producer.config(), "query");
-                return query == null ? null : selectList(query, input);
+                return query == null ? null : selectList(producer.name(), query, input);
             case "fieldmapper":
-                return fieldMapper(producer.config(), input);
+                return fieldMapper(producer.name(), producer.config(), input);
             case "filter":
                 return filter(producer.config(), input);
             case "copy":
-                return copy(producer.config(), input);
+                return copy(producer.name(), producer.config(), input);
             case "metadata":
-                return metadata(producer.config(), input);
+                return metadata(producer.name(), producer.config(), input);
             default:
                 return null;
         }
@@ -547,14 +1355,17 @@ public final class SinkTableChecker {
     /**
      * The Copy transform: the fields, then the copies, {@code fields { copy = field }} or src_field / dest_field
      */
-    private static List<Field> copy(Config config, List<Field> input) {
+    private static List<Field> copy(String plugin, Config config, List<Field> input) {
         Map<String, Field> byName = byName(input);
         List<Field> fields = new ArrayList<>(input);
         try {
             if (config.hasPath("fields")) {
                 for (Map.Entry<String, ConfigValue> entry : config.getObject("fields").entrySet()) {
                     Field source = byName.get(String.valueOf(entry.getValue().unwrapped()).toLowerCase(Locale.ROOT));
-                    fields.add(source == null ? new Field(entry.getKey(), null) : source.withName(entry.getKey()));
+                    String from = String.valueOf(entry.getValue().unwrapped());
+                    fields.add(source == null ? new Field(entry.getKey(), null)
+                            : source.then(entry.getKey(), source.type(), source.declared(),
+                                    new FieldLineage.Step(plugin, "copy", from, source.type())));
                 }
                 return fields;
             }
@@ -564,7 +1375,9 @@ public final class SinkTableChecker {
                 return null;
             }
             Field source = byName.get(from.toLowerCase(Locale.ROOT));
-            fields.add(source == null ? new Field(to, null) : source.withName(to));
+            fields.add(source == null ? new Field(to, null)
+                    : source.then(to, source.type(), source.declared(),
+                            new FieldLineage.Step(plugin, "copy", from, source.type())));
             return fields;
         } catch (ConfigException e) {
             return null;
@@ -574,7 +1387,7 @@ public final class SinkTableChecker {
     /**
      * The Metadata transform: the fields, then the metadata, {@code metadata_fields { Table = src_table }}
      */
-    private static List<Field> metadata(Config config, List<Field> input) {
+    private static List<Field> metadata(String plugin, Config config, List<Field> input) {
         if (!config.hasPath("metadata_fields")) {
             return input;
         }
@@ -582,8 +1395,9 @@ public final class SinkTableChecker {
         try {
             for (Map.Entry<String, ConfigValue> entry : config.getObject("metadata_fields").entrySet()) {
                 String key = entry.getKey().toLowerCase(Locale.ROOT);
-                fields.add(new Field(String.valueOf(entry.getValue().unwrapped()),
-                        STRING_METADATA.contains(key) ? "string" : null));
+                String type = STRING_METADATA.contains(key) ? "string" : null;
+                fields.add(Field.computed(String.valueOf(entry.getValue().unwrapped()), type, false,
+                        new FieldLineage.Step(plugin, "metadata", entry.getKey(), type)));
             }
             return fields;
         } catch (ConfigException e) {
@@ -591,7 +1405,34 @@ public final class SinkTableChecker {
         }
     }
 
+    /**
+     * @return the fields a source produces with the source field each of them comes from, null when not known
+     */
     private static List<Field> sourceFields(Plugin source, List<ObjectDescription> sourceTables) {
+        List<Field> fields = readFields(source, sourceTables);
+        return fields == null ? null : originate(fields, source.name(), "");
+    }
+
+    /**
+     * Sets the source field of the fields read as they are from the source, the nested ones too.
+     */
+    private static List<Field> originate(List<Field> fields, String plugin, String prefix) {
+        List<Field> result = new ArrayList<>();
+        for (Field field : fields) {
+            FieldLineage.SourceField origin = field.origin();
+            if (origin != null && origin.plugin() == null) {
+                origin = new FieldLineage.SourceField(plugin, origin.path(), origin.type());
+            } else if (origin == null && field.steps().isEmpty()) {
+                origin = new FieldLineage.SourceField(plugin, prefix + field.name(), field.type());
+            }
+            List<Field> children = field.children() == null ? null
+                    : originate(field.children(), plugin, prefix + field.name() + ".");
+            result.add(new Field(field.name(), field.type(), children, field.declared(), origin, field.steps()));
+        }
+        return result;
+    }
+
+    private static List<Field> readFields(Plugin source, List<ObjectDescription> sourceTables) {
         Config config = source.config();
         boolean jdbc = source.name().equalsIgnoreCase("Jdbc");
         // a multi-table source: the same fields in each table
@@ -633,7 +1474,7 @@ public final class SinkTableChecker {
         }
         Matcher from = Pattern.compile("(?is)\\bfrom\\s+([`\"\\w$.]+)").matcher(query);
         ObjectDescription table = from.find() ? table(sourceTables, from.group(1).replaceAll("[`\"]", "")) : null;
-        return table == null ? null : selectList(query, columns(table));
+        return table == null ? null : selectList(source.name(), query, columns(table));
     }
 
     /**
@@ -692,7 +1533,8 @@ public final class SinkTableChecker {
      * The database types of a source table, mapped to the SeaTunnel types for the comparison.
      */
     private static List<Field> columns(ObjectDescription table) {
-        return table.fields().stream().map(field -> new Field(field.name(), databaseType(field.type())))
+        return table.fields().stream().map(field -> new Field(field.name(), databaseType(field.type()), null, false,
+                new FieldLineage.SourceField(null, field.name(), field.type()), List.of()))
                 .collect(Collectors.toList());
     }
 
@@ -705,6 +1547,13 @@ public final class SinkTableChecker {
      * The fields of {@code select a, b as c, cast(d as int) as e from t}, null when an item can not be known.
      */
     static List<Field> selectList(String query, List<Field> input) {
+        return selectList("Sql", query, input);
+    }
+
+    /**
+     * @param plugin the plugin running the query, for the steps of the fields
+     */
+    private static List<Field> selectList(String plugin, String query, List<Field> input) {
         String text = query.trim();
         if (!text.toLowerCase(Locale.ROOT).startsWith("select")) {
             return null;
@@ -726,23 +1575,56 @@ public final class SinkTableChecker {
             Matcher alias = ALIAS.matcher(expression);
             if (alias.matches()) {
                 String name = alias.group(2).replaceAll("[`\"]", "");
-                String source = alias.group(1).trim();
-                Matcher cast = CAST.matcher(source);
-                if (cast.matches()) {
-                    fields.add(Field.declared(name, cast.group(2), null));
-                } else {
-                    Field field = PATH.matcher(source).matches() ? resolve(source, byName) : null;
-                    fields.add(field == null ? new Field(name, null) : field.withName(name));
-                }
+                fields.add(selected(plugin, name, alias.group(1).trim(), byName));
                 continue;
             }
             if (!PATH.matcher(expression).matches()) {
                 return null;
             }
             List<String> parts = parts(expression);
-            String name = parts.get(parts.size() - 1);
-            Field field = resolve(expression, byName);
-            fields.add(field == null ? new Field(name, null) : field.withName(name));
+            fields.add(selected(plugin, parts.get(parts.size() - 1), expression, byName));
+        }
+        return fields;
+    }
+
+    /**
+     * @return the field {@code <source> AS <name>} of a select list, with the source field it comes from
+     */
+    private static Field selected(String plugin, String name, String source, Map<String, Field> byName) {
+        String expression = source.length() > MAX_EXPRESSION ? source.substring(0, MAX_EXPRESSION) + "..." : source;
+        if (PATH.matcher(source).matches()) {
+            Field field = resolve(source, byName);
+            if (field == null) {
+                return new Field(name, null);
+            }
+            // a nested field to a column is a rename as well
+            boolean renamed = !name.equals(field.name()) || parts(source).size() > 1;
+            return renamed ? field.then(name, field.type(), field.declared(),
+                    new FieldLineage.Step(plugin, "rename", source, field.type())) : field.withName(name);
+        }
+        Matcher cast = CAST.matcher(source);
+        String type = cast.matches() ? cast.group(2) : expressionType(source, byName);
+        boolean declared = cast.matches();
+        // the source field when the expression reads one field, e.g. PARSEDATETIME(FROM_UNIXTIME(ts / 1000, ...))
+        List<Field> read = referenced(source, byName);
+        if (read.size() == 1) {
+            return read.get(0).then(name, type, declared, new FieldLineage.Step(plugin, "convert", expression, type));
+        }
+        return Field.computed(name, type, declared, new FieldLineage.Step(plugin, "expression", expression, type));
+    }
+
+    /**
+     * @return the distinct fields an expression reads, the names of the functions and the strings left out
+     */
+    private static List<Field> referenced(String expression, Map<String, Field> byName) {
+        String text = expression.replaceAll("'(?:[^']|'')*'", "''");
+        List<Field> fields = new ArrayList<>();
+        Matcher matcher = REFERENCE.matcher(text);
+        while (matcher.find()) {
+            Field field = resolve(matcher.group(1), byName);
+            if (field != null && fields.stream().noneMatch(other -> other == field)) {
+                fields.add(field);
+            }
         }
         return fields;
     }
@@ -807,7 +1689,7 @@ public final class SinkTableChecker {
         return fieldPrecision - fieldScale > columnPrecision - columnScale || fieldScale > columnScale;
     }
 
-    private static List<Field> fieldMapper(Config config, List<Field> input) {
+    private static List<Field> fieldMapper(String plugin, Config config, List<Field> input) {
         if (!config.hasPath("field_mapper")) {
             return null;
         }
@@ -817,7 +1699,10 @@ public final class SinkTableChecker {
             for (Field field : input) {
                 ConfigValue target = mapper.get(field.name());
                 if (target != null && target.valueType() == ConfigValueType.STRING) {
-                    fields.add(field.withName((String) target.unwrapped()));
+                    String name = (String) target.unwrapped();
+                    fields.add(name.equals(field.name()) ? field
+                            : field.then(name, field.type(), field.declared(),
+                                    new FieldLineage.Step(plugin, "rename", field.name(), field.type())));
                 }
             }
             return fields;

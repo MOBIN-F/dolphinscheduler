@@ -68,6 +68,34 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
         }
     }
 
+    /** The column of the time of the write, filled by the job when the target table has it */
+    public static final String INGESTION_COLUMN = "ingestion_datetime";
+
+    /**
+     * @return the name of the column of the time of the write of the tables, null when they have none
+     */
+    public static String ingestionColumn(List<ObjectDescription> tables) {
+        return tables.stream().flatMap(table -> table.fields().stream()).map(DescribedField::name)
+                .filter(name -> name.equalsIgnoreCase(INGESTION_COLUMN)).findFirst().orElse(null);
+    }
+
+    static String ingestionRules(String column) {
+        return "The table has the column " + column + ", the time of the write of the row: write it with NOW() (the "
+                + "time of the SeaTunnel server) in the Sql transform, `NOW() AS " + column + "`; without a Sql "
+                + "transform add one between the source and the sink, `SELECT *, NOW() AS " + column + " FROM "
+                + "<plugin_output of the source>`. With a custom query of the sink, add the column with its ? at the "
+                + "position of the field in the INSERT, and set it in the update of a conflict as well (e.g. "
+                + column + " = EXCLUDED." + column + ").\n";
+    }
+
+    /**
+     * @return the same selection with another consumer group, e.g. the one the job already uses
+     */
+    public ConnectionSelection withConsumerGroup(String group) {
+        return new ConnectionSelection(role, connection, objects, newTable, path, fileFormat, descriptions, group,
+                cdc);
+    }
+
     public static boolean supportsCdc(ConnectionType type) {
         return type == ConnectionType.MYSQL || type == ConnectionType.POSTGRESQL;
     }
@@ -119,10 +147,11 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                     + "the default group is shared by all the jobs.\n");
         }
         if (role == Role.SOURCE && connection.type() == ConnectionType.KAFKA) {
-            text.append("start_mode = \"group_offsets\" with auto.offset.reset = \"latest\" is the default start: the "
-                    + "job continues from the committed offsets, the first run from the latest messages. Change them "
-                    + "only when the user asks for another start (e.g. the history: \"earliest\", or a time: "
-                    + "\"timestamp\" with start_mode.timestamp).\n");
+            text.append("start_mode = \"group_offsets\" with auto.offset.reset = \"none\" is the default start: the "
+                    + "job continues from the committed offsets of its group; when they expired (deleted by the "
+                    + "retention of the topic) the job fails instead of skipping the messages. Keep \"none\", change "
+                    + "the start only when the user asks for another one (e.g. the history: start_mode = "
+                    + "\"earliest\", or a time: \"timestamp\" with start_mode.timestamp).\n");
         }
         if (connection.type() == ConnectionType.WEBSOCKET) {
             text.append("WebSocket is a streaming source: the messages are parsed with `schema` (format json or text, "
@@ -151,6 +180,10 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
             text.append(existingTableRules());
             if (!descriptions.isEmpty()) {
                 text.append(primaryKeyRules());
+            }
+            String ingestion = ingestionColumn(descriptions);
+            if (ingestion != null) {
+                text.append(ingestionRules(ingestion));
             }
         }
         if (!descriptions.isEmpty()) {
@@ -336,10 +369,10 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
         }
         List<String> config = new ArrayList<>();
         if (source) {
-            // From the committed offsets of the group, from the latest messages the first time: reading the whole
-            // topic may be too much
+            // From the committed offsets of the group; expired offsets fail the job instead of skipping messages
+            // (the offsets of a new group are initialized before its first run)
             lines.add("start_mode = \"group_offsets\"");
-            config.add("auto.offset.reset = \"latest\"");
+            config.add("auto.offset.reset = \"none\"");
         }
         String protocol = connection.param("security_protocol");
         if (!protocol.equals("PLAINTEXT")) {

@@ -271,7 +271,7 @@ class ConnectionTools {
             String prefix = KafkaConsumerGroups.prefix(connection);
             if (role == Role.SOURCE && connection.type() == ConnectionType.KAFKA && !prefix.isEmpty()
                     && context.taskCode() != null && context.taskCode() > 0) {
-                consumerGroup = KafkaConsumerGroups.ofTask(prefix, context.taskCode());
+                consumerGroup = KafkaConsumerGroups.ofTask(prefix, context.taskCode(), object);
             }
             ConnectionSelection selection = new ConnectionSelection(role, connection,
                     connection.type() == ConnectionType.KAFKA || connection.type() == ConnectionType.HTTP
