@@ -22,6 +22,14 @@ package org.apache.dolphinscheduler.ai.connection;
  *
  * @param path the value used to list the children or to describe the object, e.g. {@code shop.orders}
  * @param leaf whether the node is an object which can be selected, e.g. a table, not a database
+ * @param earliest the time of the earliest message of a topic in epoch milliseconds, {@link #EMPTY} for a topic
+ *                 without a message, null when unknown or not a topic
  */
-public record BrowseNode(String name, String path, boolean leaf) {
+public record BrowseNode(String name, String path, boolean leaf, Long earliest) {
+
+    public static final long EMPTY = -1L;
+
+    public BrowseNode(String name, String path, boolean leaf) {
+        this(name, path, leaf, null);
+    }
 }

@@ -15,7 +15,15 @@
  * limitations under the License.
  */
 
-import { defineComponent, onMounted, onUnmounted, toRefs, h } from 'vue'
+import {
+  computed,
+  defineComponent,
+  onMounted,
+  onUnmounted,
+  toRefs,
+  h
+} from 'vue'
+import { useRouter } from 'vue-router'
 import {
   NButton,
   NCard,
@@ -25,8 +33,10 @@ import {
   NIcon,
   NInput,
   NModal,
+  NAlert,
   NPopconfirm,
   NProgress,
+  NSelect,
   NSpace,
   NSpin,
   NStatistic,
@@ -43,6 +53,7 @@ import Result from '@/components/result'
 import { useSeatunnel } from './use-seatunnel'
 import styles from './index.module.scss'
 import type {
+  SeatunnelEngineNode,
   SeatunnelJob,
   SeatunnelNode,
   SeatunnelRestoreItem,
@@ -61,6 +72,9 @@ interface RestoreRow {
   savepointTime: string
   statuses: SeatunnelRestoreStatus[]
   restorable: boolean
+  // where its jobs ran: the DolphinScheduler workers without the port, the nodes of the cluster
+  workers: string[]
+  nodes: string[]
 }
 
 const restoreRows = (items: SeatunnelRestoreItem[]): RestoreRow[] => {
@@ -77,7 +91,9 @@ const restoreRows = (items: SeatunnelRestoreItem[]): RestoreRow[] => {
       tasks: '',
       savepointTime: '',
       statuses: [],
-      restorable: false
+      restorable: false,
+      workers: [],
+      nodes: []
     }
     const task = `${item.taskName || item.jobName || '-'} (job ${item.jobId})`
     row.tasks = row.tasks ? `${row.tasks}, ${task}` : task
@@ -86,10 +102,25 @@ const restoreRows = (items: SeatunnelRestoreItem[]): RestoreRow[] => {
     }
     if (!row.statuses.includes(item.status)) row.statuses.push(item.status)
     row.restorable = row.restorable || item.status === 'RESTORABLE'
+    const worker = item.workerHost ? item.workerHost.replace(/:\d+$/, '') : null
+    if (worker && !row.workers.includes(worker)) row.workers.push(worker)
+    for (const node of item.engineNodes || []) {
+      if (!row.nodes.includes(node)) row.nodes.push(node)
+    }
     rows.set(key, row)
   }
   return Array.from(rows.values())
 }
+
+// The DolphinScheduler worker of a job without its port, e.g. 10.28.54.235
+const workerOf = (job: SeatunnelJob) =>
+  job.workerHost ? job.workerHost.replace(/:\d+$/, '') : null
+
+const engineNodeName = (node: SeatunnelEngineNode) =>
+  node.port ? `${node.host}:${node.port}` : node.host
+
+const uniqueSorted = (values: Array<string | null | undefined>) =>
+  Array.from(new Set(values.filter((value): value is string => !!value))).sort()
 
 // The active master first, then the masters, the workers, the offline nodes
 const rank = (node: SeatunnelNode) =>
@@ -104,11 +135,50 @@ const seatunnel = defineComponent({
       getCluster,
       savepointJob,
       savepointAll,
+      loadSavepointPending,
       openRestore,
       closeRestore,
       restore
     } = useSeatunnel()
+    const router = useRouter()
     let timer: ReturnType<typeof setInterval> | undefined
+
+    // the running jobs of the chosen DolphinScheduler worker and node of the cluster
+    const shownJobs = computed(() =>
+      (variables.cluster?.runningJobs || []).filter(
+        (job) =>
+          (!variables.filterWorker ||
+            workerOf(job) === variables.filterWorker) &&
+          (!variables.filterNode ||
+            (job.engineNodes || []).some(
+              (node) => engineNodeName(node) === variables.filterNode
+            ))
+      )
+    )
+    const workerOptions = computed(() =>
+      uniqueSorted((variables.cluster?.runningJobs || []).map(workerOf)).map(
+        (worker) => ({ label: worker, value: worker })
+      )
+    )
+    const nodeOptions = computed(() =>
+      uniqueSorted(
+        (variables.cluster?.runningJobs || []).flatMap((job) =>
+          (job.engineNodes || []).map(engineNodeName)
+        )
+      ).map((node) => ({ label: node, value: node }))
+    )
+
+    const openWorkflowInstance = (job: SeatunnelJob) => {
+      if (!job.projectCode || !job.workflowInstanceId) return
+      const route = router.resolve({
+        name: 'workflow-instance-detail',
+        params: { projectCode: job.projectCode, id: job.workflowInstanceId },
+        query: job.workflowDefinitionCode
+          ? { code: job.workflowDefinitionCode }
+          : {}
+      })
+      window.open(route.href, '_blank')
+    }
 
     onMounted(() => {
       getCluster()
@@ -122,9 +192,14 @@ const seatunnel = defineComponent({
     return {
       t,
       ...toRefs(variables),
+      shownJobs,
+      workerOptions,
+      nodeOptions,
+      openWorkflowInstance,
       getCluster,
       savepointJob,
       savepointAll,
+      loadSavepointPending,
       openRestore,
       closeRestore,
       restore
@@ -332,6 +407,130 @@ const seatunnel = defineComponent({
         )
       },
       {
+        title: t('monitor.seatunnel.ds_worker'),
+        key: 'workerHost',
+        width: 190,
+        render: (job: SeatunnelJob) => {
+          if (!job.workerHost) {
+            return (
+              <NTooltip>
+                {{
+                  trigger: () => <span class={styles.muted}>-</span>,
+                  default: () => t('monitor.seatunnel.not_ds_job')
+                }}
+              </NTooltip>
+            )
+          }
+          return (
+            <NTooltip>
+              {{
+                trigger: () => (
+                  <div
+                    class={styles.link}
+                    onClick={() => this.openWorkflowInstance(job)}
+                  >
+                    <NSpace size={4} align='center' wrap={false}>
+                      <span>{workerOf(job)}</span>
+                      {job.staleInstances ? (
+                        <NIcon color='#f0a020'>
+                          {h(ExclamationCircleOutlined)}
+                        </NIcon>
+                      ) : null}
+                    </NSpace>
+                    <div class={styles.muted}>{job.taskName}</div>
+                  </div>
+                ),
+                default: () => (
+                  <div>
+                    <div>
+                      {t('monitor.seatunnel.ds_worker_tip', {
+                        host: job.workerHost,
+                        project: job.projectName || '-',
+                        workflow: job.workflowInstanceName || '-',
+                        task: job.taskName || '-'
+                      })}
+                    </div>
+                    {job.staleInstances ? (
+                      <div>
+                        {t('monitor.seatunnel.stale_instances', {
+                          n: job.staleInstances
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                )
+              }}
+            </NTooltip>
+          )
+        }
+      },
+      {
+        title: t('monitor.seatunnel.engine_nodes'),
+        key: 'engineNodes',
+        width: 220,
+        render: (job: SeatunnelJob) => {
+          const nodes = job.engineNodes || []
+          const incomplete =
+            job.engineNodesComplete === false ? (
+              <NTooltip>
+                {{
+                  trigger: () => (
+                    <NIcon color='#f0a020'>
+                      {h(ExclamationCircleOutlined)}
+                    </NIcon>
+                  ),
+                  default: () => t('monitor.seatunnel.nodes_incomplete')
+                }}
+              </NTooltip>
+            ) : null
+          if (!nodes.length) {
+            return (
+              <NSpace size={4} align='center' wrap={false}>
+                <NTooltip>
+                  {{
+                    trigger: () => <span class={styles.muted}>-</span>,
+                    default: () => t('monitor.seatunnel.unknown_nodes')
+                  }}
+                </NTooltip>
+                {incomplete}
+              </NSpace>
+            )
+          }
+          return (
+            <NSpace size={4} align='center'>
+              {nodes.map((node) => (
+                <NTooltip>
+                  {{
+                    trigger: () => (
+                      <NTag
+                        size='small'
+                        bordered={false}
+                        type={
+                          node.role === 'MASTER'
+                            ? 'info'
+                            : node.role === 'WORKER'
+                            ? 'success'
+                            : 'default'
+                        }
+                      >
+                        {`${engineNodeName(node)} · ${node.taskGroups}`}
+                      </NTag>
+                    ),
+                    default: () =>
+                      t('monitor.seatunnel.engine_node_tip', {
+                        node: engineNodeName(node),
+                        role: node.role,
+                        n: node.taskGroups
+                      })
+                  }}
+                </NTooltip>
+              ))}
+              {incomplete}
+            </NSpace>
+          )
+        }
+      },
+      {
         title: t('monitor.seatunnel.create_time'),
         key: 'createTime',
         width: 170
@@ -415,13 +614,44 @@ const seatunnel = defineComponent({
     const closeResults = () => {
       this.savepointResults = null
     }
-    // "stop all with savepoint" stops every running job of the cluster: the phrase must be typed first
-    const confirmPhrase = t('monitor.seatunnel.savepoint_stop_all_phrase')
-    const phraseTyped = (savepointAllConfirmText || '').trim() === confirmPhrase
+    // "stop with savepoint": the jobs shown by the filters of the list, else every running job of the cluster;
+    // the phrase must be typed first
+    const filtered = !!(this.filterWorker || this.filterNode)
+    const stoppedJobs: SeatunnelJob[] = filtered
+      ? this.shownJobs
+      : cluster.runningJobs
+    const scope = [
+      this.filterWorker
+        ? `${t('monitor.seatunnel.ds_worker')} ${this.filterWorker}`
+        : '',
+      this.filterNode
+        ? `${t('monitor.seatunnel.engine_nodes')} ${this.filterNode}`
+        : ''
+    ]
+      .filter(Boolean)
+      .join(' + ')
+    const pending = this.savepointPending
+    // the restore knows the last batch only: its jobs are restored before some other jobs are stopped
+    const blockedByPending = filtered && !!pending && pending.length > 0
+    const confirmPhrase = t(
+      filtered
+        ? 'monitor.seatunnel.savepoint_stop_filtered_phrase'
+        : 'monitor.seatunnel.savepoint_stop_all_phrase'
+    )
+    const phraseTyped =
+      (savepointAllConfirmText || '').trim() === confirmPhrase &&
+      pending !== null &&
+      !blockedByPending &&
+      stoppedJobs.length > 0
     const openSavepointAllConfirm = () => {
       this.savepointAllConfirmText = ''
       this.savepointAllConfirmShow = true
+      this.loadSavepointPending()
     }
+    const pendingNames = (pending || [])
+      .map((item) => item.taskName || item.jobName || item.jobId)
+      .slice(0, 5)
+      .join(', ')
     const closeSavepointAllConfirm = () => {
       this.savepointAllConfirmShow = false
       this.savepointAllConfirmText = ''
@@ -429,7 +659,7 @@ const seatunnel = defineComponent({
     const confirmSavepointAll = () => {
       if (!phraseTyped) return false
       closeSavepointAllConfirm()
-      savepointAll()
+      savepointAll(filtered ? stoppedJobs.map((job) => job.jobId) : undefined)
       return true
     }
     const savepointAllConfirmModal = (
@@ -437,7 +667,14 @@ const seatunnel = defineComponent({
         show={savepointAllConfirmShow}
         preset='dialog'
         type='warning'
-        title={t('monitor.seatunnel.savepoint_stop_all')}
+        style={filtered ? { width: '720px' } : undefined}
+        title={
+          filtered
+            ? t('monitor.seatunnel.savepoint_stop_filtered', {
+                n: stoppedJobs.length
+              })
+            : t('monitor.seatunnel.savepoint_stop_all')
+        }
         positiveText={t('monitor.seatunnel.confirm')}
         negativeText={t('monitor.seatunnel.cancel')}
         positiveButtonProps={{ disabled: !phraseTyped }}
@@ -450,9 +687,80 @@ const seatunnel = defineComponent({
         {{
           default: () => (
             <NSpace vertical>
-              <div style={{ maxWidth: '420px' }}>
-                {t('monitor.seatunnel.savepoint_stop_all_confirm')}
-              </div>
+              {pending === null ? (
+                <NSpin size='small' />
+              ) : pending.length > 0 ? (
+                <NAlert type={blockedByPending ? 'error' : 'warning'}>
+                  <NSpace vertical size={4}>
+                    <span>
+                      {t(
+                        blockedByPending
+                          ? 'monitor.seatunnel.savepoint_restore_first'
+                          : 'monitor.seatunnel.savepoint_all_overrides',
+                        {
+                          n: pending.length,
+                          names:
+                            pendingNames + (pending.length > 5 ? ', ...' : '')
+                        }
+                      )}
+                    </span>
+                    {blockedByPending ? (
+                      <NButton
+                        size='small'
+                        type='primary'
+                        onClick={() => {
+                          closeSavepointAllConfirm()
+                          this.openRestore()
+                        }}
+                      >
+                        {t('monitor.seatunnel.restore')}
+                      </NButton>
+                    ) : null}
+                  </NSpace>
+                </NAlert>
+              ) : null}
+              {filtered ? (
+                <NSpace vertical size={4}>
+                  <div>
+                    {t('monitor.seatunnel.savepoint_stop_filtered_confirm', {
+                      scope,
+                      n: stoppedJobs.length
+                    })}
+                  </div>
+                  <NDataTable
+                    size='small'
+                    maxHeight={240}
+                    data={stoppedJobs}
+                    rowKey={(job: SeatunnelJob) => job.jobId}
+                    columns={[
+                      {
+                        title: t('monitor.seatunnel.job_name'),
+                        key: 'jobName',
+                        ellipsis: { tooltip: true }
+                      },
+                      {
+                        title: t('monitor.seatunnel.ds_worker'),
+                        key: 'workerHost',
+                        width: 150,
+                        render: (job: SeatunnelJob) => workerOf(job) || '-'
+                      },
+                      {
+                        title: t('monitor.seatunnel.engine_nodes'),
+                        key: 'engineNodes',
+                        width: 200,
+                        render: (job: SeatunnelJob) =>
+                          (job.engineNodes || [])
+                            .map(engineNodeName)
+                            .join(', ') || '-'
+                      }
+                    ]}
+                  />
+                </NSpace>
+              ) : (
+                <div style={{ maxWidth: '420px' }}>
+                  {t('monitor.seatunnel.savepoint_stop_all_confirm')}
+                </div>
+              )}
               <div>
                 {t('monitor.seatunnel.savepoint_stop_all_input_tip', {
                   phrase: confirmPhrase
@@ -477,7 +785,34 @@ const seatunnel = defineComponent({
 
     // "restore": the workflow instances of the last "stop all with savepoint" are recovered from the savepoints
     const restorePhrase = t('monitor.seatunnel.restore_phrase')
-    const rows = restoreRows(restoreCandidates?.items || [])
+    const allRows = restoreRows(restoreCandidates?.items || [])
+    const restoreWorker = this.restoreFilterWorker
+    const restoreNode = this.restoreFilterNode
+    const rows = allRows.filter(
+      (row) =>
+        (!restoreWorker || row.workers.includes(restoreWorker)) &&
+        (!restoreNode || row.nodes.includes(restoreNode))
+    )
+    const restoreWorkerOptions = uniqueSorted(
+      allRows.flatMap((row) => row.workers)
+    ).map((worker) => ({ label: worker, value: worker }))
+    const restoreNodeOptions = uniqueSorted(
+      allRows.flatMap((row) => row.nodes)
+    ).map((node) => ({ label: node, value: node }))
+    // a filter selects the restorable workflow instances it shows
+    const filterRestore = (worker: string | null, node: string | null) => {
+      this.restoreFilterWorker = worker
+      this.restoreFilterNode = node
+      this.restoreSelected = allRows
+        .filter(
+          (row) =>
+            row.restorable &&
+            row.workflowInstanceId !== null &&
+            (!worker || row.workers.includes(worker)) &&
+            (!node || row.nodes.includes(node))
+        )
+        .map((row) => row.workflowInstanceId as number)
+    }
     const restoreReady =
       (restoreConfirmText || '').trim() === restorePhrase &&
       restoreSelected.length > 0
@@ -507,6 +842,20 @@ const seatunnel = defineComponent({
         title: t('monitor.seatunnel.restore_tasks'),
         key: 'tasks',
         ellipsis: { tooltip: true }
+      },
+      {
+        title: t('monitor.seatunnel.ds_worker'),
+        key: 'workers',
+        width: 130,
+        ellipsis: { tooltip: true },
+        render: (row: RestoreRow) => row.workers.join(', ') || '-'
+      },
+      {
+        title: t('monitor.seatunnel.engine_nodes'),
+        key: 'nodes',
+        width: 150,
+        ellipsis: { tooltip: true },
+        render: (row: RestoreRow) => row.nodes.join(', ') || '-'
       },
       {
         title: t('monitor.seatunnel.restore_savepoint_time'),
@@ -546,7 +895,7 @@ const seatunnel = defineComponent({
         show={restoreShow}
         preset='dialog'
         type='warning'
-        style={{ width: '960px' }}
+        style={{ width: '1180px' }}
         title={t('monitor.seatunnel.restore')}
         positiveText={t('monitor.seatunnel.confirm')}
         negativeText={t('monitor.seatunnel.cancel')}
@@ -574,6 +923,39 @@ const seatunnel = defineComponent({
                 <span style={{ fontSize: '12px', opacity: 0.65 }}>
                   {t('monitor.seatunnel.restore_tips')}
                 </span>
+                {restoreWorkerOptions.length || restoreNodeOptions.length ? (
+                  <NSpace size={8} align='center'>
+                    <NSelect
+                      size='small'
+                      clearable
+                      filterable
+                      style={{ width: '200px' }}
+                      placeholder={t('monitor.seatunnel.filter_worker')}
+                      options={restoreWorkerOptions}
+                      value={restoreWorker}
+                      onUpdateValue={(value: string | null) =>
+                        filterRestore(value, restoreNode)
+                      }
+                    />
+                    <NSelect
+                      size='small'
+                      clearable
+                      filterable
+                      style={{ width: '220px' }}
+                      placeholder={t('monitor.seatunnel.filter_node')}
+                      options={restoreNodeOptions}
+                      value={restoreNode}
+                      onUpdateValue={(value: string | null) =>
+                        filterRestore(restoreWorker, value)
+                      }
+                    />
+                    {restoreWorker || restoreNode ? (
+                      <span class={styles.muted}>
+                        {t('monitor.seatunnel.restore_filtered_tip')}
+                      </span>
+                    ) : null}
+                  </NSpace>
+                ) : null}
                 <NDataTable
                   size='small'
                   maxHeight={360}
@@ -835,13 +1217,18 @@ const seatunnel = defineComponent({
                   size='small'
                   type='warning'
                   loading={savepointAllLoading}
-                  disabled={!cluster.runningJobs.length}
+                  disabled={!stoppedJobs.length}
                   class='btn-savepoint-stop-all'
                   onClick={openSavepointAllConfirm}
                 >
                   {{
                     icon: () => <NIcon>{h(SaveOutlined)}</NIcon>,
-                    default: () => t('monitor.seatunnel.savepoint_stop_all')
+                    default: () =>
+                      filtered
+                        ? t('monitor.seatunnel.savepoint_stop_filtered', {
+                            n: stoppedJobs.length
+                          })
+                        : t('monitor.seatunnel.savepoint_stop_all')
                   }}
                 </NButton>
                 <NButton
@@ -859,15 +1246,52 @@ const seatunnel = defineComponent({
               </NSpace>
             ),
             default: () => (
-              <NDataTable
-                columns={columns}
-                data={cluster.runningJobs}
-                size='small'
-                rowKey={(job: SeatunnelJob) => job.jobId}
-                v-slots={{
-                  empty: () => t('monitor.seatunnel.no_running_jobs')
-                }}
-              />
+              <NSpace vertical size={8}>
+                <NSpace size={8} align='center'>
+                  <NSelect
+                    size='small'
+                    clearable
+                    filterable
+                    style={{ width: '220px' }}
+                    placeholder={t('monitor.seatunnel.filter_worker')}
+                    options={this.workerOptions}
+                    value={this.filterWorker}
+                    onUpdateValue={(value: string | null) =>
+                      (this.filterWorker = value)
+                    }
+                  />
+                  <NSelect
+                    size='small'
+                    clearable
+                    filterable
+                    style={{ width: '240px' }}
+                    placeholder={t('monitor.seatunnel.filter_node')}
+                    options={this.nodeOptions}
+                    value={this.filterNode}
+                    onUpdateValue={(value: string | null) =>
+                      (this.filterNode = value)
+                    }
+                  />
+                  {this.filterWorker || this.filterNode ? (
+                    <span class={styles.muted}>
+                      {t('monitor.seatunnel.filtered', {
+                        n: this.shownJobs.length,
+                        total: cluster.runningJobs.length
+                      })}
+                    </span>
+                  ) : null}
+                </NSpace>
+                <NDataTable
+                  columns={columns}
+                  data={this.shownJobs}
+                  size='small'
+                  scrollX={1500}
+                  rowKey={(job: SeatunnelJob) => job.jobId}
+                  v-slots={{
+                    empty: () => t('monitor.seatunnel.no_running_jobs')
+                  }}
+                />
+              </NSpace>
             )
           }}
         </NCard>

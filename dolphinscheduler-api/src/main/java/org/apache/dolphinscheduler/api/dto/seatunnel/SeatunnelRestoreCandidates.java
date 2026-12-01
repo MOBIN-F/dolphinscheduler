@@ -97,5 +97,16 @@ public class SeatunnelRestoreCandidates {
          * When the task stopped with the savepoint
          */
         private Date savepointTime;
+
+        /**
+         * host:port of the DolphinScheduler worker of the task instance
+         */
+        private String workerHost;
+
+        /**
+         * The nodes of the cluster which ran the tasks of the job when it was stopped, host:port; empty when not
+         * known, e.g. a batch recorded before
+         */
+        private List<String> engineNodes = new ArrayList<>();
     }
 }

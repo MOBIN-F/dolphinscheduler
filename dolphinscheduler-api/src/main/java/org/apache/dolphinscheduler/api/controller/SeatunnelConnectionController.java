@@ -18,10 +18,13 @@
 package org.apache.dolphinscheduler.api.controller;
 
 import org.apache.dolphinscheduler.ai.connection.BrowseNode;
+import org.apache.dolphinscheduler.ai.connection.KafkaMessagePeeker;
 import org.apache.dolphinscheduler.ai.connection.ObjectDescription;
 import org.apache.dolphinscheduler.api.dto.seatunnel.CdcCheckItem;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelConnectionRequest;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelConnectionVO;
+import org.apache.dolphinscheduler.api.enums.Status;
+import org.apache.dolphinscheduler.api.exceptions.ServiceException;
 import org.apache.dolphinscheduler.api.service.seatunnel.SeatunnelConnectionService;
 import org.apache.dolphinscheduler.api.utils.Result;
 import org.apache.dolphinscheduler.common.constants.Constants;
@@ -46,6 +49,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
@@ -155,6 +160,40 @@ public class SeatunnelConnectionController extends BaseController {
                                               @PathVariable("connKey") String connKey,
                                               @RequestParam("object") String object) {
         return Result.success(connectionService.describe(loginUser, connKey, object));
+    }
+
+    @Operation(summary = "peekKafkaMessages", description = "PEEK_KAFKA_MESSAGES_NOTES")
+    @Parameters({
+            @Parameter(name = "topic", description = "KAFKA_TOPIC", required = true, schema = @Schema(implementation = String.class)),
+            @Parameter(name = "position", description = "KAFKA_PEEK_POSITION", schema = @Schema(implementation = String.class, example = "LATEST")),
+            @Parameter(name = "timestamp", description = "KAFKA_START_POSITION_TIMESTAMP", schema = @Schema(implementation = long.class)),
+            @Parameter(name = "partition", description = "KAFKA_PEEK_PARTITION", schema = @Schema(implementation = int.class)),
+            @Parameter(name = "offset", description = "KAFKA_PEEK_OFFSET", schema = @Schema(implementation = long.class)),
+            @Parameter(name = "count", description = "KAFKA_PEEK_COUNT", schema = @Schema(implementation = int.class, example = "5"))
+    })
+    @PostMapping(value = "/{connKey}/peek")
+    @ResponseStatus(HttpStatus.OK)
+    public Result<KafkaMessagePeeker.PeekResult> peek(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+                                                      @PathVariable("connKey") String connKey,
+                                                      @RequestParam("topic") String topic,
+                                                      @RequestParam(value = "position", defaultValue = "LATEST") String position,
+                                                      @RequestParam(value = "timestamp", required = false) Long timestamp,
+                                                      @RequestParam(value = "partition", required = false) Integer partition,
+                                                      @RequestParam(value = "offset", required = false) Long offset,
+                                                      @RequestParam(value = "count", defaultValue = "5") int count) {
+        KafkaMessagePeeker.Position start;
+        try {
+            start = KafkaMessagePeeker.Position.valueOf(position.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new ServiceException(Status.REQUEST_PARAMS_NOT_VALID_ERROR, "position");
+        }
+        KafkaMessagePeeker.PeekRequest request;
+        try {
+            request = new KafkaMessagePeeker.PeekRequest(start, timestamp, partition, offset, count);
+        } catch (IllegalArgumentException e) {
+            throw new ServiceException(Status.REQUEST_PARAMS_NOT_VALID_ERROR, e.getMessage());
+        }
+        return Result.success(connectionService.peek(loginUser, connKey, topic, request));
     }
 
     @Operation(summary = "checkSeatunnelConnectionCdc", description = "CHECK_SEATUNNEL_CONNECTION_CDC_NOTES")

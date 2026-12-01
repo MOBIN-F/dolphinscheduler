@@ -64,13 +64,13 @@ export const useForm = () => {
       runMode: 'RUN_MODE_SERIAL',
       workflowInstancePriority: 'MEDIUM',
       workerGroup: 'default',
-      tenantCode: 'default',
+      tenantCode: 'dolphinscheduler',
       environmentCode: null,
       startParams: null,
       expectedParallelismNumber: '2',
       dryRun: 0,
-      // the SeaTunnel tasks of this run restore their last savepoints
-      seatunnelRestore: true,
+      // whether the SeaTunnel tasks of this run restore their last savepoints, chosen by the user
+      seatunnelRestore: false,
       version: null,
       allLevelDependent: 'false',
       executionOrder: 'DESC_ORDER'

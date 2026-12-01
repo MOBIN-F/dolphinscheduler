@@ -213,6 +213,15 @@ public class ConnectionSelectionTest {
         ConnectionSelection open = new ConnectionSelection(Role.SOURCE, kafkaWithPrefix(""), List.of("orders"), null,
                 null, null, List.of());
         Assertions.assertTrue(ConnectionConfigChecker.check(String.format(block, ""), List.of(open)).isEmpty());
+        // A start other than the group offsets is repeated by the retries: a warning, with or without a prefix
+        List<ValidationIssue> latest = ConnectionConfigChecker.check(String.format(block,
+                "start_mode = \"latest\""), List.of(open));
+        Assertions.assertEquals(1, latest.size());
+        Assertions.assertEquals(ValidationIssue.Level.WARNING, latest.get(0).level());
+        Assertions.assertTrue(latest.get(0).message().contains("消费起点"), latest.get(0).message());
+        Assertions.assertTrue(ConnectionConfigChecker.check(String.format(block, "start_mode = \"group_offsets\""),
+                List.of(open)).isEmpty());
+        Assertions.assertTrue(source.toPrompt().contains("Always start_mode = \"group_offsets\""), source.toPrompt());
     }
 
     @Test

@@ -28,7 +28,8 @@ import {
   ApartmentOutlined,
   UploadOutlined,
   ArrowUpOutlined,
-  ArrowDownOutlined
+  ArrowDownOutlined,
+  SwapOutlined
 } from '@vicons/antd'
 import { useI18n } from 'vue-i18n'
 import { IDefinitionData } from '../types'
@@ -52,6 +53,7 @@ export default defineComponent({
     'releaseWorkflow',
     'releaseScheduler',
     'copyWorkflow',
+    'migrateWorkflow',
     'gotoWorkflowTree'
   ],
   setup(props, ctx) {
@@ -83,6 +85,10 @@ export default defineComponent({
       ctx.emit('copyWorkflow')
     }
 
+    const handleMigrateWorkflow = () => {
+      ctx.emit('migrateWorkflow')
+    }
+
     const handleGotoWorkflowTree = () => {
       ctx.emit('gotoWorkflowTree')
     }
@@ -99,6 +105,7 @@ export default defineComponent({
       handleDeleteWorkflow,
       handleReleaseWorkflow,
       handleCopyWorkflow,
+      handleMigrateWorkflow,
       handleGotoWorkflowTree,
       handleReleaseScheduler,
       ...toRefs(props)
@@ -257,6 +264,24 @@ export default defineComponent({
               >
                 <NIcon>
                   <CopyOutlined />
+                </NIcon>
+              </NButton>
+            )
+          }}
+        </NTooltip>
+        <NTooltip trigger={'hover'}>
+          {{
+            default: () => t('project.workflow.migrate_title'),
+            trigger: () => (
+              <NButton
+                size='small'
+                type='info'
+                tag='div'
+                circle
+                onClick={this.handleMigrateWorkflow}
+              >
+                <NIcon>
+                  <SwapOutlined />
                 </NIcon>
               </NButton>
             )

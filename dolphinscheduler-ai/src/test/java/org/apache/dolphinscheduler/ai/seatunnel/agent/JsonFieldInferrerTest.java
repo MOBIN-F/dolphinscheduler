@@ -102,4 +102,27 @@ public class JsonFieldInferrerTest {
         JsonNode sides = MAPPER.readTree("{\"a\":[{\"x\":1}],\"b\":[{\"y\":1},{\"y\":2}]}");
         Assertions.assertEquals("$.b", JsonFieldInferrer.records(sides).recordPath());
     }
+
+    @Test
+    public void testPrecisionOfTheSamples() throws Exception {
+        ArrayNode messages = MAPPER.createArrayNode();
+        messages.add(MAPPER.readTree("{\"s\":1793952252,\"ms\":1793952252681,\"us\":1793952252681123,"
+                + "\"ns\":1793952252681123456,\"t6\":\"2026-10-06 12:32:04.123456\","
+                + "\"t9\":\"2026-10-06T12:32:04.123456789\",\"z9\":\"2026-10-06T12:32:04.123456789Z\","
+                + "\"z0\":\"2026-10-06T12:32:04+08:00\"}"));
+        Map<String, DescribedField> fields = fields(JsonFieldInferrer.records(messages));
+        Assertions.assertEquals("looks like epoch seconds", fields.get("s").note());
+        Assertions.assertEquals("looks like epoch milliseconds", fields.get("ms").note());
+        Assertions.assertEquals("looks like epoch microseconds", fields.get("us").note());
+        Assertions.assertEquals("looks like epoch nanoseconds", fields.get("ns").note());
+        Assertions.assertEquals("bigint", fields.get("ns").type());
+        Assertions.assertEquals("looks like timestamp yyyy-MM-dd HH:mm:ss.SSSSSS", fields.get("t6").note());
+        Assertions.assertEquals("looks like timestamp yyyy-MM-dd'T'HH:mm:ss.SSSSSSSSS", fields.get("t9").note());
+        Assertions.assertTrue(fields.get("z9").note().startsWith(
+                "looks like timestamp with time zone (ISO 8601) yyyy-MM-dd'T'HH:mm:ss.SSSSSSSSS: declare it string"),
+                fields.get("z9").note());
+        Assertions.assertTrue(fields.get("z0").note().startsWith(
+                "looks like timestamp with time zone (ISO 8601) yyyy-MM-dd'T'HH:mm:ss: declare"),
+                fields.get("z0").note());
+    }
 }

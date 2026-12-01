@@ -18,6 +18,8 @@
 import { axios } from '@/service/service'
 import type {
   BrowseNode,
+  KafkaPeekRequest,
+  KafkaPeekResult,
   CdcCheckItem,
   ConnectionTypeDef,
   ObjectDescription,
@@ -150,5 +152,17 @@ export function checkConnectionCdc(connKey: string): Promise<CdcCheckItem[]> {
     url: `/seatunnel-connections/${connKey}/cdc-check`,
     method: 'post',
     timeout: BROWSE_TIMEOUT
+  }) as any
+}
+
+// at most five messages of a topic, with the personal data masked; no offset is committed
+export function peekKafkaMessages(
+  connKey: string,
+  data: KafkaPeekRequest
+): Promise<KafkaPeekResult> {
+  return axios({
+    url: `/seatunnel-connections/${connKey}/peek`,
+    method: 'post',
+    data
   }) as any
 }

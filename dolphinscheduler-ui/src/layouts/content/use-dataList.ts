@@ -241,6 +241,10 @@ export function useDataList() {
               {
                 label: t('menu.kafka_lag'),
                 key: '/monitor/kafka-lag'
+              },
+              {
+                label: t('menu.kafka_messages'),
+                key: '/monitor/kafka-messages'
               }
             ]
           },

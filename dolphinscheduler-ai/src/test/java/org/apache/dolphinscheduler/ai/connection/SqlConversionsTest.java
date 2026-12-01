@@ -78,8 +78,9 @@ public class SqlConversionsTest {
         Assertions.assertEquals("CAST(PARSEDATETIME(ts, 'yyyy-MM-dd HH:mm:ss') AS DATE)",
                 SqlConversions.expression("ts", "string", "date", "looks like timestamp yyyy-MM-dd HH:mm:ss"));
         // epoch numbers in UTC
-        Assertions.assertEquals("PARSEDATETIME(FROM_UNIXTIME(Payload.`Time` / 1000, 'yyyy-MM-dd HH:mm:ss', 'UTC'), "
-                + "'yyyy-MM-dd HH:mm:ss')",
+        // the milliseconds are kept: FROM_UNIXTIME gives the seconds, the fraction is added as text
+        Assertions.assertEquals(
+                "PARSEDATETIME(CONCAT(FROM_UNIXTIME(Payload.`Time` / 1000, 'yyyy-MM-dd HH:mm:ss', 'UTC'), '.', LPAD(CAST(MOD(Payload.`Time`, 1000) AS STRING), 3, '0')), 'yyyy-MM-dd HH:mm:ss.SSS')",
                 SqlConversions.expression("Payload.`Time`", "bigint", "timestamp",
                         "looks like epoch milliseconds"));
         Assertions.assertEquals("PARSEDATETIME(FROM_UNIXTIME(t, 'yyyy-MM-dd HH:mm:ss', 'UTC'), 'yyyy-MM-dd HH:mm:ss')",
@@ -109,5 +110,75 @@ public class SqlConversionsTest {
         Assertions.assertEquals("`user`", SqlConversions.sqlName("user"));
         Assertions.assertEquals("deal", SqlConversions.sqlName("deal"));
         Assertions.assertEquals("`commit-timestamp`", SqlConversions.sqlName("commit-timestamp"));
+    }
+
+    @Test
+    public void testEpochPrecision() {
+        // seconds: no fraction
+        Assertions.assertEquals("PARSEDATETIME(FROM_UNIXTIME(t, 'yyyy-MM-dd HH:mm:ss', 'UTC'), 'yyyy-MM-dd HH:mm:ss')",
+                SqlConversions.expression("t", "bigint", "timestamp", "looks like epoch seconds"));
+        // microseconds, nanoseconds
+        Assertions.assertEquals("PARSEDATETIME(CONCAT(FROM_UNIXTIME(t / 1000000, 'yyyy-MM-dd HH:mm:ss', 'UTC'), '.', "
+                + "LPAD(CAST(MOD(t, 1000000) AS STRING), 6, '0')), 'yyyy-MM-dd HH:mm:ss.SSSSSS')",
+                SqlConversions.expression("t", "bigint", "timestamp", "looks like epoch microseconds"));
+        Assertions.assertEquals("PARSEDATETIME(CONCAT(FROM_UNIXTIME(t / 1000000000, 'yyyy-MM-dd HH:mm:ss', 'UTC'), "
+                + "'.', LPAD(CAST(MOD(t, 1000000000) AS STRING), 9, '0')), 'yyyy-MM-dd HH:mm:ss.SSSSSSSSS')",
+                SqlConversions.expression("t", "bigint", "timestamp", "looks like epoch nanoseconds"));
+        // a bigint without a sample: milliseconds
+        Assertions.assertTrue(SqlConversions.expression("t", "bigint", "timestamp", null).contains("MOD(t, 1000)"));
+        // a date: no fraction, the seconds of the unit
+        Assertions.assertEquals("PARSEDATETIME(FROM_UNIXTIME(t / 1000000000, 'yyyy-MM-dd', 'UTC'), 'yyyy-MM-dd')",
+                SqlConversions.expression("t", "bigint", "date", "looks like epoch nanoseconds"));
+    }
+
+    @Test
+    public void testStringPrecision() {
+        // the digits of the fraction of the samples
+        Assertions.assertEquals("PARSEDATETIME(ts, 'yyyy-MM-dd HH:mm:ss.SSSSSS')", SqlConversions.expression("ts",
+                "string", "timestamp", "looks like timestamp yyyy-MM-dd HH:mm:ss.SSSSSS"));
+        Assertions.assertEquals("PARSEDATETIME(REPLACE(ts, 'T', ' '), 'yyyy-MM-dd HH:mm:ss.SSSSSSSSS')",
+                SqlConversions.expression("ts", "string", "timestamp",
+                        "looks like timestamp yyyy-MM-dd'T'HH:mm:ss.SSSSSSSSS"));
+        // with a time zone: the fraction is kept, the offset is dropped
+        Assertions.assertEquals("PARSEDATETIME(LEFT(REPLACE(ts, 'T', ' '), 26), 'yyyy-MM-dd HH:mm:ss.SSSSSS')",
+                SqlConversions.expression("ts", "string", "timestamp", "looks like timestamp with time zone "
+                        + "(ISO 8601) yyyy-MM-dd'T'HH:mm:ss.SSSSSS: declare it string"));
+        Assertions.assertEquals("PARSEDATETIME(LEFT(REPLACE(ts, 'T', ' '), 16), 'yyyy-MM-dd HH:mm')",
+                SqlConversions.expression("ts", "string", "timestamp", "looks like timestamp with time zone "
+                        + "(ISO 8601) yyyy-MM-dd'T'HH:mm: declare it string"));
+    }
+
+    /**
+     * The expressions computed as SeaTunnel 2.3.13 does (DateTimeFunction.fromUnixTime, NumericFunction.mod,
+     * StringFunction.pad, DateTimeFunction.parsedatetime): the time of the number, without losing a digit.
+     */
+    @Test
+    public void testNoDigitIsLost() {
+        long[][] cases = {
+                // unit, value
+                {1_000L, 1793952252681L}, {1_000L, 1793952252001L}, {1_000L, 1793952252000L},
+                {1_000_000L, 1793952252681123L}, {1_000_000L, 1793952252000007L},
+                {1_000_000_000L, 1793952252681123456L}, {1_000_000_000L, 1793952252000000005L},
+                {1_000_000_000L, 1793952252100000000L}};
+        for (long[] c : cases) {
+            long perSecond = c[0];
+            long value = c[1];
+            int digits = String.valueOf(perSecond).length() - 1;
+            String seconds = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+                    .format(java.time.Instant.ofEpochSecond(value / perSecond).atZone(java.time.ZoneId.of("UTC"))
+                            .toLocalDateTime());
+            String fraction = String.valueOf(value % perSecond);
+            String text = seconds + "." + "0".repeat(digits - fraction.length()) + fraction;
+            java.time.LocalDateTime parsed = java.time.LocalDateTime.parse(text,
+                    java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss." + "S".repeat(digits)));
+            java.time.LocalDateTime exact = java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochSecond(
+                    value / perSecond, (value % perSecond) * (1_000_000_000L / perSecond)), java.time.ZoneId.of("UTC"));
+            Assertions.assertEquals(exact, parsed, value + " / " + perSecond);
+        }
+        // a string with a time zone and 9 digits: LEFT(REPLACE(x, 'T', ' '), 29)
+        String value = "2026-10-06T12:32:04.123456789Z";
+        String local = value.replace("T", " ").substring(0, 29);
+        Assertions.assertEquals(123456789, java.time.LocalDateTime.parse(local,
+                java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSSSSSSSS")).getNano());
     }
 }

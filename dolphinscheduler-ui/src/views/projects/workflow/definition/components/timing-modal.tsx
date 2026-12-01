@@ -55,6 +55,7 @@ import { useAiStatus } from '@/components/ai-assistant/use-ai-status'
 import AiSchedule from './ai-schedule'
 import type { TimingForm } from './ai-schedule'
 import { queryProjectPreferenceByProjectCode } from '@/service/modules/projects-preference'
+import KafkaStartCheck from '@/components/seatunnel/kafka-start-check'
 
 const props = {
   row: {
@@ -119,7 +120,16 @@ export default defineComponent({
       ctx.emit('update:show')
     }
 
-    const handleTiming = () => {
+    // the consumer groups of the Kafka sources without a start position get the chosen one before the first run
+    const kafkaStartRef = ref()
+
+    const handleTiming = async () => {
+      if (
+        props.state !== 'ONLINE' &&
+        kafkaStartRef.value &&
+        !(await kafkaStartRef.value.prepare())
+      )
+        return
       if (props.type === 'create') {
         handleCreateTiming(props.row.code as number)
       } else {
@@ -324,6 +334,7 @@ export default defineComponent({
       environmentOptions,
       hideModal,
       handleTiming,
+      kafkaStartRef,
       timezoneOptions,
       renderLabel,
       updateWorkerGroup,
@@ -529,6 +540,19 @@ export default defineComponent({
               filterable
             />
           </NFormItem>
+          {this.$props.state !== 'ONLINE' && (
+            <KafkaStartCheck
+              ref='kafkaStartRef'
+              active={this.show}
+              timing
+              projectCode={this.projectCode}
+              workflowCode={
+                this.$props.type === 'create'
+                  ? this.row.code
+                  : this.row.workflowDefinitionCode
+              }
+            />
+          )}
         </NForm>
       </Modal>
     )

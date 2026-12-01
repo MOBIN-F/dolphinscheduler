@@ -424,8 +424,8 @@ public class SinkTableCheckerTest {
                 "SELECT id, CAST(ts AS TIMESTAMP) AS created_at FROM raw"), events());
         Assertions.assertEquals(1, issues.size(), String.join("\n", issues));
         has(issues, "WARNING");
-        has(issues, "time zone of the SeaTunnel server: use PARSEDATETIME(FROM_UNIXTIME(ts / 1000, "
-                + "'yyyy-MM-dd HH:mm:ss', 'UTC'), 'yyyy-MM-dd HH:mm:ss')");
+        has(issues,
+                "time zone of the SeaTunnel server: use PARSEDATETIME(CONCAT(FROM_UNIXTIME(ts / 1000, 'yyyy-MM-dd HH:mm:ss', 'UTC'), '.', LPAD(CAST(MOD(ts, 1000) AS STRING), 3, '0')), 'yyyy-MM-dd HH:mm:ss.SSS')");
         // the sampled values are epoch seconds
         SeatunnelConnection kafka = new SeatunnelConnection("k", "K", ConnectionType.KAFKA,
                 Map.of("bootstrap.servers", "k:9092"), Map.of());
@@ -437,6 +437,16 @@ public class SinkTableCheckerTest {
                 topic, events()),
                 "the values are epoch seconds (the result is in 1970): use "
                         + "PARSEDATETIME(FROM_UNIXTIME(ts, 'yyyy-MM-dd HH:mm:ss', 'UTC')");
+        // epoch nanoseconds: the conversion in their precision
+        ConnectionSelection nanos = new ConnectionSelection(Role.SOURCE, kafka, List.of("e"), null, null, null,
+                List.of(new ObjectDescription("e", "json", List.of(
+                        new DescribedField("ts", "bigint", false, false, "1793952252681123456",
+                                "looks like epoch nanoseconds")),
+                        null, "", List.of())));
+        List<String> nanoIssues = errors(kafkaSql("id = bigint, ts = bigint",
+                "SELECT id, CAST(ts AS TIMESTAMP) AS created_at FROM raw"), nanos, events());
+        has(nanoIssues, "the values are epoch nanoseconds (the result is far in the future)");
+        has(nanoIssues, "LPAD(CAST(MOD(ts, 1000000000) AS STRING), 9, '0')), 'yyyy-MM-dd HH:mm:ss.SSSSSSSSS')");
     }
 
     @Test

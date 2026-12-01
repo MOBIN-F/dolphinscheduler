@@ -82,6 +82,8 @@ interface BrowseNode {
   name: string
   path: string
   leaf: boolean
+  // the time of the earliest message of a Kafka topic in epoch milliseconds, -1 for an empty topic
+  earliest?: number | null
 }
 
 interface DescribedField {
@@ -110,7 +112,45 @@ interface ObjectDescription {
   partitions?: number | null
 }
 
+type KafkaPeekPosition = 'LATEST' | 'EARLIEST' | 'TIMESTAMP' | 'OFFSET'
+
+interface KafkaPeekRequest {
+  topic: string
+  position: KafkaPeekPosition
+  timestamp?: number
+  partition?: number
+  offset?: number
+  count: number
+}
+
+interface KafkaPeekedMessage {
+  partition: number
+  offset: number
+  timestamp: number
+  timestampType: string | null
+  key: string | null
+  headers: Record<string, string>
+  // the value with the personal data masked, the start of a binary value in hexadecimal
+  value: string | null
+  format: 'json' | 'text' | 'binary'
+  valueBytes: number
+  truncated: boolean
+}
+
+interface KafkaPeekResult {
+  topic: string
+  partitions: number
+  ranges: { partition: number; earliest: number; end: number }[]
+  messages: KafkaPeekedMessage[]
+  fields: DescribedField[]
+  note: string | null
+}
+
 export {
+  KafkaPeekPosition,
+  KafkaPeekRequest,
+  KafkaPeekedMessage,
+  KafkaPeekResult,
   CdcCheckItem,
   CdcMode,
   ConnectionRole,

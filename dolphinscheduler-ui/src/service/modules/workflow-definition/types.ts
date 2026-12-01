@@ -89,3 +89,63 @@ export {
   TargetCodeReq,
   SimpleListRes
 }
+
+export interface WorkflowMigrationInstance {
+  id: number
+  name: string
+  state: string
+  workflowCode: number
+  startTime?: string
+}
+
+export interface WorkflowMigrationParameter {
+  name: string
+  dataType: string
+  sourceValue: string
+  targetValue: string | null
+}
+
+export interface WorkflowMigrationReport {
+  sourceProjectCode: number
+  sourceProjectName: string
+  targetProjectCode: number
+  targetProjectName: string
+  migratable: boolean
+  // NOT_IN_SOURCE_PROJECT, NAME_EXISTS, SAME_PROJECT, EMPTY
+  blockers: { type: string; detail: string }[]
+  workflows: {
+    code: number
+    name: string
+    releaseState: string
+    scheduleOnline: boolean
+  }[]
+  taskCount: number
+  endedInstanceCount: number
+  runningInstances: WorkflowMigrationInstance[]
+  missingParameters: WorkflowMigrationParameter[]
+  differentParameters: WorkflowMigrationParameter[]
+  sourceTaskGroups: {
+    taskCode: number
+    taskName: string
+    taskGroupId: number
+    taskGroupName: string
+  }[]
+  dependents: {
+    projectCode: number
+    projectName: string
+    taskCode: number
+    taskName: string
+    workflowCode: number
+  }[]
+}
+
+export interface WorkflowMigrationResult {
+  workflowCount: number
+  taskCount: number
+  endedInstanceCount: number
+  runningInstances: WorkflowMigrationInstance[]
+  dependentCount: number
+  copiedParameters: string[]
+  rescheduledCount: number
+  scheduleErrors: string[]
+}

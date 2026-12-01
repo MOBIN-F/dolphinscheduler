@@ -48,5 +48,17 @@ public interface SeatunnelClusterService {
      *
      * @return the result of each job
      */
-    List<SeatunnelSavepointResult> savepointAll(User loginUser);
+    default List<SeatunnelSavepointResult> savepointAll(User loginUser) {
+        return savepointAll(loginUser, null);
+    }
+
+    /**
+     * Stops running jobs of the cluster with a savepoint, e.g. the jobs of a node before it is maintained. Only for
+     * the administrator. The jobs of the last batch must be restored before some jobs are stopped, else they could
+     * not be restored with one click any more; all the jobs can be stopped anyway.
+     *
+     * @param jobIds the jobs to stop, all the running jobs when empty
+     * @return the result of each job
+     */
+    List<SeatunnelSavepointResult> savepointAll(User loginUser, List<String> jobIds);
 }

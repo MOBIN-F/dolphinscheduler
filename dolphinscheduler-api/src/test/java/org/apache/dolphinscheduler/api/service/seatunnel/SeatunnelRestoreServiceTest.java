@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 
+import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelClusterDTO;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelRestoreCandidates;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelRestoreResult;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelSavepointResult;
@@ -188,6 +189,85 @@ public class SeatunnelRestoreServiceTest {
                 Collections.emptyList()));
         Mockito.when(taskInstanceDao.queryRunningTaskInstanceIds("SEATUNNEL")).thenThrow(new IllegalStateException());
         Assertions.assertTrue(service.runningSeatunnelTaskInstances().isEmpty());
+    }
+
+    @Test
+    public void testWhereTheJobsRan() {
+        SeatunnelClusterDTO.Job job = new SeatunnelClusterDTO.Job();
+        job.setJobId("1");
+        job.setTaskInstanceId(10);
+        job.setWorkerHost("10.0.0.1:1234");
+        SeatunnelClusterDTO.EngineNode node = new SeatunnelClusterDTO.EngineNode();
+        node.setHost("node03");
+        node.setPort(5802);
+        job.getEngineNodes().add(node);
+        SeatunnelClusterDTO.EngineNode unknownPort = new SeatunnelClusterDTO.EngineNode();
+        unknownPort.setHost("node02");
+        job.getEngineNodes().add(unknownPort);
+        service.recordBatch(admin(), Collections.singletonList(10), Collections.singletonList(
+                new SeatunnelSavepointResult("1", "orders", true, "savepoint done")),
+                Collections.singletonMap("1", job));
+        ArgumentCaptor<SeatunnelSavepointBatch> captor = ArgumentCaptor.forClass(SeatunnelSavepointBatch.class);
+        Mockito.verify(batchDao).insert(captor.capture());
+        String jobs = captor.getValue().getJobs();
+        Assertions.assertTrue(jobs.contains("\"taskInstanceId\":10"), jobs);
+        Assertions.assertTrue(jobs.contains("\"workerHost\":\"10.0.0.1:1234\""), jobs);
+        Assertions.assertTrue(jobs.contains("\"engineNodes\":[\"node03:5802\",\"node02\"]"), jobs);
+
+        // the restore tells them: the worker of the task instance, the nodes of the batch
+        batch(jobs, "[10]");
+        TaskInstance stopped = task(10, 100, "seatunnel-savepoint:1");
+        stopped.setHost("10.0.0.9:1234");
+        Mockito.when(taskInstanceDao.queryByIds(Collections.singletonList(10)))
+                .thenReturn(Collections.singletonList(stopped));
+        workflow(100, WorkflowExecutionStatus.STOP);
+        SeatunnelRestoreCandidates.Item item = service.candidates(admin()).getItems().get(0);
+        Assertions.assertEquals("10.0.0.9:1234", item.getWorkerHost());
+        Assertions.assertEquals(Arrays.asList("node03:5802", "node02"), item.getEngineNodes());
+        // a batch recorded before: no node
+        batch("[{\"jobId\":\"1\",\"jobName\":\"orders\"}]", "[10]");
+        Assertions.assertTrue(service.candidates(admin()).getItems().get(0).getEngineNodes().isEmpty());
+    }
+
+    @Test
+    public void testOnlyItsOwnTaskIsWaitedFor() {
+        // job 1 stopped, job 2 was not submitted by DolphinScheduler; the task of job 3 still runs
+        batch("[{\"jobId\":\"1\",\"taskInstanceId\":10},{\"jobId\":\"2\"},{\"jobId\":\"3\",\"taskInstanceId\":11}]",
+                "[10,11]");
+        TaskInstance running = task(11, 101, null);
+        running.setState(TaskExecutionStatus.RUNNING_EXECUTION);
+        Mockito.when(taskInstanceDao.queryByIds(Arrays.asList(10, 11)))
+                .thenReturn(Arrays.asList(task(10, 100, "seatunnel-savepoint:1"), running));
+        workflow(100, WorkflowExecutionStatus.STOP);
+        Map<String, SeatunnelRestoreCandidates.Item> items = byJob(service.candidates(admin()));
+        Assertions.assertEquals(SeatunnelRestoreCandidates.Status.RESTORABLE, items.get("1").getStatus());
+        // without its task instance, the running task of job 3 is waited for (a batch recorded before)
+        Assertions.assertEquals(SeatunnelRestoreCandidates.Status.SAVEPOINT_PENDING, items.get("2").getStatus());
+        Assertions.assertEquals(SeatunnelRestoreCandidates.Status.SAVEPOINT_PENDING, items.get("3").getStatus());
+
+        // the pending ones: restorable, or still stopping
+        List<SeatunnelRestoreCandidates.Item> pending = service.pendingRestores(admin());
+        Assertions.assertEquals(Arrays.asList("1", "2", "3"),
+                pending.stream().map(SeatunnelRestoreCandidates.Item::getJobId).collect(Collectors.toList()));
+
+        // job 3 stopped too, job 2 is known as another job: only 1 and 3 wait for the restore
+        batch("[{\"jobId\":\"1\",\"taskInstanceId\":10},{\"jobId\":\"2\",\"taskInstanceId\":12}]", "[10,12]");
+        Mockito.when(taskInstanceDao.queryByIds(Arrays.asList(10, 12)))
+                .thenReturn(Arrays.asList(task(10, 100, "seatunnel-savepoint:1"), task(12, 102, null)));
+        Assertions.assertEquals(Collections.singletonList("1"), service.pendingRestores(admin()).stream()
+                .map(SeatunnelRestoreCandidates.Item::getJobId).collect(Collectors.toList()));
+    }
+
+    @Test
+    public void testNothingPendingWithoutTheTable() {
+        Mockito.when(batchDao.queryLast()).thenThrow(new IllegalStateException("Table not found"));
+        Assertions.assertTrue(service.pendingRestores(admin()).isEmpty());
+        Mockito.doReturn(Optional.empty()).when(batchDao).queryLast();
+        Assertions.assertTrue(service.pendingRestores(admin()).isEmpty());
+        // only the administrator
+        User user = admin();
+        user.setUserType(UserType.GENERAL_USER);
+        Assertions.assertThrows(ServiceException.class, () -> service.pendingRestores(user));
     }
 
     private void batch(String jobs, String taskInstanceIds) {

@@ -85,6 +85,17 @@ export default {
       }
     },
     {
+      path: '/monitor/kafka-messages',
+      name: 'servers-kafka-messages',
+      component: components['monitor-servers-kafka-messages'],
+      meta: {
+        title: '服务管理-Kafka 消息查看',
+        activeMenu: 'monitor',
+        showSide: true,
+        auth: []
+      }
+    },
+    {
       path: '/monitor/db',
       name: 'servers-db',
       component: components['monitor-servers-db'],

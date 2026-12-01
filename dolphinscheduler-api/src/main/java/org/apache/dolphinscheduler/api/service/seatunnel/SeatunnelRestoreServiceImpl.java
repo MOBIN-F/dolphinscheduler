@@ -17,6 +17,7 @@
 
 package org.apache.dolphinscheduler.api.service.seatunnel;
 
+import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelClusterDTO;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelRestoreCandidates;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelRestoreResult;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelSavepointResult;
@@ -59,6 +60,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.stereotype.Service;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.type.TypeReference;
 
 @Slf4j
@@ -105,10 +107,16 @@ public class SeatunnelRestoreServiceImpl implements SeatunnelRestoreService {
     }
 
     @Override
-    public void recordBatch(User loginUser, List<Integer> taskInstanceIds, List<SeatunnelSavepointResult> results) {
+    public void recordBatch(User loginUser, List<Integer> taskInstanceIds, List<SeatunnelSavepointResult> results,
+                            Map<String, SeatunnelClusterDTO.Job> running) {
         List<BatchJob> jobs = results.stream()
                 .filter(SeatunnelSavepointResult::isSuccess)
-                .map(result -> new BatchJob(result.getJobId(), result.getJobName()))
+                .map(result -> {
+                    SeatunnelClusterDTO.Job job = running == null ? null : running.get(result.getJobId());
+                    return new BatchJob(result.getJobId(), result.getJobName(),
+                            job == null ? null : job.getTaskInstanceId(),
+                            job == null ? null : job.getWorkerHost(), engineNodes(job));
+                })
                 .collect(Collectors.toList());
         try {
             batchDao.insert(SeatunnelSavepointBatch.builder()
@@ -122,6 +130,33 @@ public class SeatunnelRestoreServiceImpl implements SeatunnelRestoreService {
             log.warn("Record the stop of the SeaTunnel cluster with a savepoint failed, the restore will not know it: "
                     + "run seatunnel_savepoint_batch_*.sql of the deployment package", e);
         }
+    }
+
+    private static List<String> engineNodes(SeatunnelClusterDTO.Job job) {
+        if (job == null || job.getEngineNodes() == null) {
+            return Collections.emptyList();
+        }
+        return job.getEngineNodes().stream()
+                .map(node -> node.getPort() == null ? node.getHost() : node.getHost() + ":" + node.getPort())
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public List<SeatunnelRestoreCandidates.Item> pendingRestores(User loginUser) {
+        SeatunnelRestoreCandidates candidates;
+        try {
+            candidates = candidates(loginUser);
+        } catch (ServiceException e) {
+            if (e.getCode() == Status.SEATUNNEL_SAVEPOINT_BATCH_TABLE_MISSING.getCode()) {
+                // the batches are not recorded, there is nothing to restore with one click
+                return Collections.emptyList();
+            }
+            throw e;
+        }
+        return candidates.getItems().stream()
+                .filter(item -> item.getStatus() == SeatunnelRestoreCandidates.Status.RESTORABLE
+                        || item.getStatus() == SeatunnelRestoreCandidates.Status.SAVEPOINT_PENDING)
+                .collect(Collectors.toList());
     }
 
     @Override
@@ -149,30 +184,41 @@ public class SeatunnelRestoreServiceImpl implements SeatunnelRestoreService {
         });
         List<TaskInstance> taskInstances = ids.isEmpty() ? Collections.emptyList() : taskInstanceDao.queryByIds(ids);
         Map<String, TaskInstance> bySavepoint = new HashMap<>();
-        boolean stopping = false;
+        java.util.Set<Integer> stillRunning = new java.util.HashSet<>();
         for (TaskInstance taskInstance : taskInstances) {
             String appLink = taskInstance.getAppLink();
             if (appLink != null && appLink.startsWith(SAVEPOINT_APP_LINK)) {
                 bySavepoint.put(appLink.substring(SAVEPOINT_APP_LINK.length()).trim(), taskInstance);
             } else if (taskInstance.getState() == TaskExecutionStatus.RUNNING_EXECUTION) {
-                stopping = true;
+                stillRunning.add(taskInstance.getId());
             }
         }
+        boolean stopping = !stillRunning.isEmpty();
         Map<Integer, WorkflowInstance> workflows = new HashMap<>();
         Map<Long, String> projects = new HashMap<>();
         for (BatchJob job : jobs) {
             SeatunnelRestoreCandidates.Item item = new SeatunnelRestoreCandidates.Item();
             item.setJobId(job.getJobId());
             item.setJobName(job.getJobName());
+            item.setWorkerHost(job.getWorkerHost());
+            if (job.getEngineNodes() != null) {
+                item.setEngineNodes(new ArrayList<>(job.getEngineNodes()));
+            }
             TaskInstance taskInstance = bySavepoint.get(job.getJobId());
             if (taskInstance == null) {
-                item.setStatus(stopping ? SeatunnelRestoreCandidates.Status.SAVEPOINT_PENDING
+                // the task instance of the job is known since the batches record it: only its own stop is waited
+                boolean pending = job.getTaskInstanceId() != null ? stillRunning.contains(job.getTaskInstanceId())
+                        : stopping;
+                item.setStatus(pending ? SeatunnelRestoreCandidates.Status.SAVEPOINT_PENDING
                         : SeatunnelRestoreCandidates.Status.NOT_DS_JOB);
                 candidates.getItems().add(item);
                 continue;
             }
             item.setTaskInstanceId(taskInstance.getId());
             item.setTaskName(taskInstance.getName());
+            if (StringUtils.isNotBlank(taskInstance.getHost())) {
+                item.setWorkerHost(taskInstance.getHost());
+            }
             item.setSavepointTime(taskInstance.getEndTime());
             WorkflowInstance workflowInstance = workflows.computeIfAbsent(taskInstance.getWorkflowInstanceId(),
                     workflowInstanceDao::queryById);
@@ -271,10 +317,31 @@ public class SeatunnelRestoreServiceImpl implements SeatunnelRestoreService {
     @Data
     @NoArgsConstructor
     @AllArgsConstructor
+    // where the job ran is written when it is known: the batches recorded before have the id and the name only
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
     static class BatchJob {
 
         private String jobId;
 
         private String jobName;
+
+        /**
+         * The DolphinScheduler task instance of the job, null when not known
+         */
+        private Integer taskInstanceId;
+
+        /**
+         * host:port of the DolphinScheduler worker of the job when it was stopped, null in a batch recorded before
+         */
+        private String workerHost;
+
+        /**
+         * The nodes of the cluster which ran the job when it was stopped, null in a batch recorded before
+         */
+        private List<String> engineNodes;
+
+        BatchJob(String jobId, String jobName) {
+            this(jobId, jobName, null, null, null);
+        }
     }
 }

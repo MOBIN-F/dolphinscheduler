@@ -67,11 +67,12 @@ export default defineComponent({
 
     // "restore from savepoint" of the rerun, shown when the workflow has a SeaTunnel task
     const hasSeatunnelTask = ref(false)
-    const seatunnelRestore = ref(true)
+    // not checked by default: the user chooses to restore the savepoints
+    const seatunnelRestore = ref(false)
 
     const handleReRunShow = (show: boolean) => {
       if (!show) return
-      seatunnelRestore.value = true
+      seatunnelRestore.value = false
       const id = props.row!.id
       if (seatunnelInstances.has(id)) {
         hasSeatunnelTask.value = !!seatunnelInstances.get(id)

@@ -54,7 +54,56 @@ export default {
     worker_no_data_result_desc:
       'Currently, there are no worker nodes exist, please create a worker node and refresh this page'
   },
+  kafka_messages: {
+    connection: 'Connection',
+    connection_placeholder: 'Choose a Kafka connection',
+    no_connection:
+      'No Kafka connection: add one in SeaTunnel connections of the security center, or ask the administrator to grant one',
+    topic: 'Topic',
+    topic_placeholder: 'Choose or type a topic',
+    earliest_message: 'earliest {time}',
+    position: 'From',
+    latest: 'Latest',
+    earliest: 'Earliest',
+    timestamp: 'Time',
+    offset: 'Offset',
+    time_placeholder: 'Choose a time',
+    partition: 'Partition',
+    partition_placeholder: 'Partition',
+    offset_placeholder: 'offset',
+    offset_range: 'Offsets: {first} ~ {last}',
+    offset_empty: 'The partition has no message',
+    count: 'Messages',
+    query: 'Query',
+    tips: 'At most 5 messages, the personal data is masked; the messages are only read, no offset is committed, no consumer group is affected',
+    summary: '{topic}: {partitions} partitions, {n} messages shown',
+    ranges: 'Offsets of the partitions',
+    range_earliest: 'Earliest offset',
+    range_end: 'Next offset',
+    range_count: 'Messages',
+    fields: 'Fields',
+    field_name: 'Field',
+    field_type: 'Type',
+    field_nullable: 'Nullable',
+    field_sample: 'Sample',
+    field_note: 'Note',
+    no_fields: 'No JSON message, the fields can not be inferred',
+    messages: 'Messages',
+    no_messages: 'No message was read',
+    message_title: 'Partition {partition} · offset {offset} · {time} ({type})',
+    key: 'Key',
+    headers: 'Headers',
+    value: 'Value',
+    value_bytes: '{n} bytes',
+    truncated: 'Too long, cut',
+    binary: 'Binary content, the first 64 bytes in hexadecimal',
+    copy: 'Copy',
+    copied: 'Copied',
+    yes: 'Yes',
+    no: 'No'
+  },
   kafka_lag: {
+    operation: 'Operation',
     only_running: 'Running only',
     search: 'Search task / topic / consumer group',
     refresh: 'Refresh',
@@ -87,6 +136,22 @@ export default {
       'No running task reads Kafka, turn off "Running only" to see all of them'
   },
   seatunnel: {
+    ds_worker: 'DS worker',
+    ds_worker_tip:
+      'Worker: {host}, project: {project}, workflow instance: {workflow}, task: {task}. Click to open the workflow instance',
+    not_ds_job:
+      'Not submitted by DolphinScheduler, or its task instance has ended',
+    stale_instances:
+      '{n} older running task instances have the same name (e.g. of a worker that died), the latest one is shown',
+    engine_nodes: 'SeaTunnel nodes',
+    engine_node_tip: '{node} ({role}) runs {n} task groups of the job',
+    nodes_incomplete:
+      'The HTTP port of some nodes can not be reached, the nodes may be incomplete',
+    unknown_nodes:
+      'No node found: the HTTP API of the workers can not be reached (check http.enable-http and the port in seatunnel.yaml of the workers, and the network from the api server), or task_execution_thread_share_mode is ALL',
+    filter_worker: 'Filter by DS worker',
+    filter_node: 'Filter by SeaTunnel node',
+    filtered: '{n} / {total} jobs shown',
     active_master: 'Active Master',
     no_active_master: 'Not found',
     answered_by: 'Answered by',
@@ -146,16 +211,26 @@ export default {
     savepoint_stop_all_partial:
       'A savepoint has been triggered for {success} jobs, {failed} jobs failed:',
     close: 'Close',
+    savepoint_stop_filtered: 'Stop the {n} filtered jobs with Savepoint',
+    savepoint_stop_filtered_phrase: 'savepoint stop',
+    savepoint_stop_filtered_confirm:
+      'The {n} jobs on {scope} will be stopped with a savepoint (e.g. before the node is maintained), and can be restored with "Restore":',
+    savepoint_restore_first:
+      '{n} jobs of the last stop with savepoint are not restored yet ({names}). Restore only knows the last stop: restore them before stopping the jobs of another node, or clear the filters to stop all the jobs',
+    savepoint_all_overrides:
+      '{n} jobs of the last stop with savepoint are not restored yet ({names}). After stopping all the jobs, Restore only knows this stop: restore them in their workflow instances by hand',
+    restore_filtered_tip:
+      'The filtered restorable workflow instances are checked. A workflow instance is restored as a whole, with its tasks stopped on other nodes',
     savepoint_stop_all_phrase: 'stop all with savepoint',
     savepoint_stop_all_input_tip: 'Type {phrase} to confirm',
     confirm: 'Confirm',
     cancel: 'Cancel',
     restore: 'Restore All',
     restore_phrase: 'restore all from savepoint',
-    restore_batch: 'Last stop all with savepoint: {time}, by {operator}',
+    restore_batch: 'Last stop with savepoint: {time}, by {operator}',
     restore_tips:
       'The checked workflow instances are recovered: only the stopped tasks run again, the SeaTunnel tasks restore their savepoints',
-    restore_no_batch: 'There is no stop all with savepoint',
+    restore_no_batch: 'There is no stop with savepoint',
     restore_workflow_instance: 'Workflow Instance',
     restore_project: 'Project',
     restore_tasks: 'SeaTunnel Tasks',

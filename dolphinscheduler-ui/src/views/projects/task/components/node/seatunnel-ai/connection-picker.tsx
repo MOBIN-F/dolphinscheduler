@@ -40,6 +40,7 @@ import {
   TableOutlined
 } from '@vicons/antd'
 import { useI18n } from 'vue-i18n'
+import { format } from 'date-fns'
 import { browseConnection } from '@/service/modules/seatunnel-connections'
 import type {
   BrowseNode,
@@ -216,6 +217,7 @@ export default defineComponent({
           key: nodeKey(key, node.path),
           label: type?.type === 'WEBSOCKET' ? shortLabel(node.name) : node.name,
           title: node.name,
+          earliest: node.earliest,
           isLeaf: leaf,
           checkboxDisabled: !node.leaf || props.pickDatabase,
           // A database clicked to create the table in it
@@ -511,6 +513,45 @@ export default defineComponent({
       )
     }
 
+    /**
+     * The time of the earliest message of a topic: how long the topic keeps its messages
+     */
+    const renderEarliest = (earliest: number | null | undefined) => {
+      if (earliest === null || earliest === undefined) return null
+      if (earliest < 0) {
+        return h(
+          'span',
+          { class: styles.hint, style: 'margin-left: 8px' },
+          t('project.node.ai_picker_empty_topic')
+        )
+      }
+      const minutes = Math.max(0, Math.floor((Date.now() - earliest) / 60000))
+      const age =
+        minutes >= 1440
+          ? t('project.node.ai_picker_age_days', {
+              n: Math.round(minutes / 144) / 10
+            })
+          : minutes >= 60
+          ? t('project.node.ai_picker_age_hours', {
+              n: Math.round(minutes / 6) / 10
+            })
+          : t('project.node.ai_picker_age_minutes', { n: minutes })
+      return h(
+        'span',
+        {
+          class: styles.hint,
+          style: 'margin-left: 8px',
+          title: t('project.node.ai_picker_earliest_tip', {
+            time: format(earliest, 'yyyy-MM-dd HH:mm:ss')
+          })
+        },
+        t('project.node.ai_picker_earliest', {
+          time: format(earliest, 'yyyy-MM-dd HH:mm'),
+          age
+        })
+      )
+    }
+
     const renderLabel = ({ option }: { option: TreeOption }) => {
       const failure = (option as any).failure as string | undefined
       if (failure) {
@@ -520,11 +561,13 @@ export default defineComponent({
           default: () => failure
         })
       }
-      const label = h(
+      const name = h(
         'span',
         { title: (option as any).title || undefined },
         String(option.label)
       )
+      const earliest = renderEarliest((option as any).earliest)
+      const label = earliest ? h('span', null, [name, earliest]) : name
       if (
         (option as any).creates &&
         pending.key &&

@@ -18,6 +18,7 @@
 package org.apache.dolphinscheduler.api.service.seatunnel;
 
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelClusterDTO;
+import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelRestoreCandidates;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelSavepointResult;
 import org.apache.dolphinscheduler.api.enums.Status;
 import org.apache.dolphinscheduler.api.exceptions.ServiceException;
@@ -67,6 +68,17 @@ public class SeatunnelClusterServiceTest {
             + "\"jobStatus\":\"RUNNING\",\"createTime\":\"2026-10-24 12:03:57\",\"startTime\":\"2026-10-24 12:17:00\","
             + "\"metrics\":{\"SourceReceivedCount\":\"757\",\"SinkWriteCount\":\"756\",\"SinkCommittedCount\":\"750\"}}]";
 
+    /** the threads of a node: two task groups of the running job, the threads of another job and of the node */
+    private static final String THREADS =
+            "[{\"threadName\":\"BlockingWorker-TaskGroupLocation{jobId=1166225544052736003, "
+                    + "pipelineId=1, taskGroupId=2}\",\"classLoader\":\"x\"},"
+                    + "{\"threadName\":\"BlockingWorker-TaskGroupLocation{jobId=1166225544052736003, pipelineId=1, "
+                    + "taskGroupId=2}\"},"
+                    + "{\"threadName\":\"BlockingWorker-TaskGroupLocation{jobId=1166225544052736003, pipelineId=1, "
+                    + "taskGroupId=3}\"},"
+                    + "{\"threadName\":\"BlockingWorker-TaskGroupLocation{jobId=42, pipelineId=1, taskGroupId=1}\"},"
+                    + "{\"threadName\":\"hz.main.seaTunnel.task.thread-1\"},{\"threadName\":\"main\"}]";
+
     private static final String METRICS = "# HELP cluster_info Cluster info\n"
             + "cluster_info{cluster=\"seatunnel\",hazelcastVersion=\"5.1\",master=\"127.0.0.1:5801\",} 1.0\n"
             + "node_count{cluster=\"seatunnel\",} 2.0\n";
@@ -94,6 +106,7 @@ public class SeatunnelClusterServiceTest {
         });
         server.createContext("/system-monitoring-information", exchange -> respond(exchange, nodes));
         server.createContext("/running-jobs", exchange -> respond(exchange, JOBS));
+        server.createContext("/running-threads", exchange -> respond(exchange, THREADS));
         server.createContext("/metrics", exchange -> respond(exchange, METRICS));
         server.createContext("/stop-job", exchange -> {
             String body = IOUtils.toString(exchange.getRequestBody(), StandardCharsets.UTF_8);
@@ -177,6 +190,96 @@ public class SeatunnelClusterServiceTest {
 
         Assertions.assertThrows(ServiceException.class,
                 () -> new SeatunnelClusterServiceImpl(null, "").savepointAll(admin()));
+    }
+
+    /**
+     * The restore of the jobs stopped before, as the tests of the cluster need it
+     */
+    private static final class Restores implements SeatunnelRestoreService {
+
+        List<SeatunnelRestoreCandidates.Item> pending = new java.util.ArrayList<>();
+
+        List<Integer> recordedTaskInstances;
+
+        List<SeatunnelSavepointResult> recordedResults;
+
+        @Override
+        public List<Integer> runningSeatunnelTaskInstances() {
+            return java.util.Arrays.asList(7, 8);
+        }
+
+        @Override
+        public void recordBatch(User loginUser, List<Integer> taskInstanceIds, List<SeatunnelSavepointResult> results,
+                                java.util.Map<String, SeatunnelClusterDTO.Job> jobs) {
+            recordedTaskInstances = taskInstanceIds;
+            recordedResults = results;
+        }
+
+        @Override
+        public List<SeatunnelRestoreCandidates.Item> pendingRestores(User loginUser) {
+            return pending;
+        }
+
+        @Override
+        public SeatunnelRestoreCandidates candidates(User loginUser) {
+            return new SeatunnelRestoreCandidates();
+        }
+
+        @Override
+        public List<org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelRestoreResult> restore(User loginUser,
+                                                                                                  java.util.Collection<Integer> workflowInstanceIds) {
+            return java.util.Collections.emptyList();
+        }
+    }
+
+    private static SeatunnelClusterServiceImpl withRestores(SeatunnelClusterServiceImpl service, Restores restores) {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "restoreService", restores);
+        return service;
+    }
+
+    @Test
+    public void testStopTheChosenJobsWithASavepoint() {
+        Restores restores = new Restores();
+        SeatunnelClusterServiceImpl service = withRestores(new SeatunnelClusterServiceImpl(null, url()), restores);
+        List<SeatunnelSavepointResult> results =
+                service.savepointAll(admin(), java.util.Arrays.asList("1166225544052736003", "42"));
+        // the running job is stopped, the other one does not run
+        Assertions.assertEquals(2, results.size(), String.valueOf(results));
+        SeatunnelSavepointResult gone = results.stream().filter(result -> "42".equals(result.getJobId()))
+                .findFirst().orElseThrow(IllegalStateException::new);
+        Assertions.assertFalse(gone.isSuccess());
+        Assertions.assertEquals(1, stops.size());
+        Assertions.assertTrue(stops.get(0).contains("1166225544052736003"), stops.get(0));
+        // the tasks of the chosen jobs only (none found here), not every running task
+        Assertions.assertTrue(restores.recordedTaskInstances.isEmpty(), String.valueOf(restores.recordedTaskInstances));
+        Assertions.assertEquals(2, restores.recordedResults.size());
+
+        // a chosen job which is not running: nothing is stopped
+        stops.clear();
+        Assertions.assertFalse(service.savepointAll(admin(), java.util.Collections.singletonList("42")).get(0)
+                .isSuccess());
+        Assertions.assertTrue(stops.isEmpty());
+    }
+
+    @Test
+    public void testRestoreTheLastBatchBeforeStoppingSomeJobs() {
+        Restores restores = new Restores();
+        SeatunnelRestoreCandidates.Item item = new SeatunnelRestoreCandidates.Item();
+        item.setJobId("9");
+        item.setTaskName("orders_on_node02");
+        item.setStatus(SeatunnelRestoreCandidates.Status.RESTORABLE);
+        restores.pending.add(item);
+        SeatunnelClusterServiceImpl service = withRestores(new SeatunnelClusterServiceImpl(null, url()), restores);
+        ServiceException e = Assertions.assertThrows(ServiceException.class,
+                () -> service.savepointAll(admin(), java.util.Collections.singletonList("1166225544052736003")));
+        Assertions.assertEquals(Status.SEATUNNEL_SAVEPOINT_RESTORE_FIRST.getCode(), e.getCode());
+        Assertions.assertTrue(e.getMessage().contains("orders_on_node02"), e.getMessage());
+        Assertions.assertTrue(stops.isEmpty(), "nothing is stopped");
+
+        // all the jobs can be stopped anyway, with every running task
+        List<SeatunnelSavepointResult> results = service.savepointAll(admin(), java.util.Collections.emptyList());
+        Assertions.assertEquals(1, results.size());
+        Assertions.assertEquals(java.util.Arrays.asList(7, 8), restores.recordedTaskInstances);
     }
 
     private static User admin() {
@@ -302,5 +405,125 @@ public class SeatunnelClusterServiceTest {
         try (ServerSocket socket = new ServerSocket(0)) {
             return socket.getLocalPort();
         }
+    }
+
+    @Test
+    public void testTheNodesOfTheJobs() {
+        // one online node on the host of the REST address: its port and role
+        nodes = "[" + NODES.substring(NODES.indexOf("{\"isMaster\":\"false\""));
+        SeatunnelClusterDTO.Job job = new SeatunnelClusterServiceImpl(home.toString(), "").cluster()
+                .getRunningJobs().get(0);
+        Assertions.assertTrue(job.isEngineNodesComplete());
+        Assertions.assertEquals(1, job.getEngineNodes().size());
+        SeatunnelClusterDTO.EngineNode node = job.getEngineNodes().get(0);
+        Assertions.assertEquals("127.0.0.1", node.getHost());
+        Assertions.assertEquals(5803, node.getPort());
+        Assertions.assertEquals(SeatunnelClusterDTO.Node.WORKER, node.getRole());
+        // the task groups, not the threads
+        Assertions.assertEquals(2, node.getTaskGroups());
+    }
+
+    @Test
+    public void testTheNodesOfTheJobsOnAHostOfSeveralNodes() {
+        // the master and the worker on the host: the address does not tell which one answered
+        SeatunnelClusterDTO.EngineNode node = new SeatunnelClusterServiceImpl(home.toString(), "").cluster()
+                .getRunningJobs().get(0).getEngineNodes().get(0);
+        Assertions.assertEquals("127.0.0.1", node.getHost());
+        Assertions.assertNull(node.getPort());
+        Assertions.assertEquals(SeatunnelClusterDTO.Node.UNKNOWN, node.getRole());
+    }
+
+    @Test
+    public void testTheNodesOfTheJobsWhenANodeDoesNotAnswer() throws Exception {
+        // an online node of the cluster whose REST API can not be reached
+        nodes = NODES.substring(0, NODES.length() - 1)
+                + ",{\"isMaster\":\"false\",\"host\":\"worker.invalid\",\"port\":\"5803\"}]";
+        SeatunnelClusterDTO.Job job = new SeatunnelClusterServiceImpl(home.toString(), "").cluster()
+                .getRunningJobs().get(0);
+        Assertions.assertFalse(job.isEngineNodesComplete());
+        Assertions.assertEquals(1, job.getEngineNodes().size());
+
+        // a configured address which does not answer is not a node of the cluster: the nodes are complete
+        nodes = NODES;
+        String down = "http://127.0.0.1:" + freePort();
+        SeatunnelClusterDTO.Job other = new SeatunnelClusterServiceImpl(home.toString(), down + "," + url())
+                .cluster().getRunningJobs().get(0);
+        Assertions.assertTrue(other.isEngineNodesComplete());
+        Assertions.assertEquals(1, other.getEngineNodes().size());
+    }
+
+    /**
+     * A separated cluster: the configured address is a master, which runs no task; the worker is found in the nodes
+     * of the cluster, on the http port of seatunnel.yaml
+     */
+    @Test
+    public void testTheWorkersOfASeparatedCluster() throws Exception {
+        HttpServer worker = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        worker.createContext("/running-threads", exchange -> respond(exchange, THREADS));
+        worker.start();
+        try {
+            // the master answers without task threads
+            server.removeContext("/running-threads");
+            server.createContext("/running-threads",
+                    exchange -> respond(exchange, "[{\"threadName\":\"seatunnel-coordinator-service-1\"},"
+                            + "{\"threadName\":\"checkpoint-coordinator-1/1166225544052736003\"}]"));
+            write(home.resolve("config").resolve("seatunnel.yaml"), "seatunnel:\n  engine:\n    http:\n"
+                    + "      enable-http: true\n      port: " + worker.getAddress().getPort() + "\n");
+            // the master only in rest-urls, like hazelcast-client.yaml of a separated cluster
+            SeatunnelClusterDTO.Job job = new SeatunnelClusterServiceImpl(home.toString(), url()).cluster()
+                    .getRunningJobs().get(0);
+            Assertions.assertTrue(job.isEngineNodesComplete());
+            Assertions.assertEquals(1, job.getEngineNodes().size(), String.valueOf(job.getEngineNodes()));
+            Assertions.assertEquals("127.0.0.1", job.getEngineNodes().get(0).getHost());
+            Assertions.assertEquals(2, job.getEngineNodes().get(0).getTaskGroups());
+        } finally {
+            worker.stop(0);
+        }
+    }
+
+    @Test
+    public void testTheAddressesOfTheNodes() {
+        SeatunnelClusterServiceImpl.ClusterConfig config = new SeatunnelClusterServiceImpl.ClusterConfig(
+                java.util.Arrays.asList("https://master1:8443", "https://down:8443"), java.util.Collections.emptyList(),
+                null, null, null, false);
+        // the scheme and the port of the configured addresses
+        Assertions.assertEquals("https://worker1:8443", config.urlOf("worker1"));
+        Assertions.assertEquals("https://[fe80::1]:8443", config.urlOf("fe80::1"));
+        SeatunnelClusterDTO cluster = new SeatunnelClusterDTO();
+        for (String[] member : new String[][]{{"master1", "true"}, {"worker1", "true"}, {"worker2", "false"}}) {
+            SeatunnelClusterDTO.Node node = new SeatunnelClusterDTO.Node();
+            node.setHost(member[0]);
+            node.setOnline(Boolean.parseBoolean(member[1]));
+            cluster.getNodes().add(node);
+        }
+        for (String[] address : new String[][]{{"https://master1:8443", "true"}, {"https://down:8443", "false"}}) {
+            SeatunnelClusterDTO.Endpoint endpoint = new SeatunnelClusterDTO.Endpoint();
+            endpoint.setUrl(address[0]);
+            endpoint.setReachable(Boolean.parseBoolean(address[1]));
+            cluster.getEndpoints().add(endpoint);
+        }
+        // the online nodes, then the configured addresses which answered, once each; not the offline node
+        Assertions.assertEquals(java.util.Arrays.asList("https://master1:8443", "https://worker1:8443"),
+                SeatunnelClusterServiceImpl.engineUrls(cluster, config));
+        // the http port of seatunnel.yaml before the port of the configured addresses
+        Assertions.assertEquals("http://w:8080", new SeatunnelClusterServiceImpl.ClusterConfig(
+                java.util.Collections.singletonList("http://m:9000"), java.util.Collections.emptyList(), null, null,
+                null, false, 8080).urlOf("w"));
+    }
+
+    @Test
+    public void testTheTaskGroupsOfTheThreads() {
+        java.util.Map<String, Integer> groups = SeatunnelClusterServiceImpl.taskGroups(THREADS);
+        Assertions.assertEquals(2, groups.size(), groups.toString());
+        Assertions.assertEquals(2, groups.get("1166225544052736003"));
+        Assertions.assertEquals(1, groups.get("42"));
+        // the threads shared by the jobs (task_execution_thread_share_mode = ALL) are not named after them
+        Assertions.assertTrue(SeatunnelClusterServiceImpl
+                .taskGroups("[{\"threadName\":\"hz.main.seaTunnel.task.thread-1\"}]").isEmpty());
+        Assertions.assertTrue(SeatunnelClusterServiceImpl.taskGroups("[]").isEmpty());
+        // e.g. the page of a proxy: the node is counted as not answering, the nodes are not complete
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> SeatunnelClusterServiceImpl.taskGroups("not json"));
+        Assertions.assertEquals("10.0.0.5", SeatunnelClusterServiceImpl.hostOf("http://10.0.0.5:8080"));
     }
 }

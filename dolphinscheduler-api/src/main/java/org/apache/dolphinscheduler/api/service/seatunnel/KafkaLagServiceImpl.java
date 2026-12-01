@@ -18,14 +18,9 @@
 package org.apache.dolphinscheduler.api.service.seatunnel;
 
 import org.apache.dolphinscheduler.ai.config.AiProperties;
-import org.apache.dolphinscheduler.ai.connection.ConnectionType;
 import org.apache.dolphinscheduler.ai.connection.KafkaConsumerLag;
 import org.apache.dolphinscheduler.ai.connection.SeatunnelConnection;
-import org.apache.dolphinscheduler.ai.seatunnel.lineage.DeclaredObject;
-import org.apache.dolphinscheduler.ai.seatunnel.lineage.LineageMode;
-import org.apache.dolphinscheduler.ai.seatunnel.lineage.ParsedJob;
 import org.apache.dolphinscheduler.ai.seatunnel.lineage.PluginEnd;
-import org.apache.dolphinscheduler.ai.seatunnel.lineage.SeatunnelLineageParser;
 import org.apache.dolphinscheduler.ai.security.HostGuard;
 import org.apache.dolphinscheduler.api.dto.seatunnel.KafkaLagVO;
 import org.apache.dolphinscheduler.api.service.ProjectService;
@@ -51,7 +46,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -80,7 +74,7 @@ public class KafkaLagServiceImpl extends BaseServiceImpl implements KafkaLagServ
     /**
      * The group of a Kafka source of SeaTunnel without consumer.group
      */
-    static final String DEFAULT_GROUP = "SeaTunnel-Consumer-Group";
+    static final String DEFAULT_GROUP = SeatunnelKafkaSource.DEFAULT_GROUP;
 
     private static final long CACHE_MILLIS = 30_000;
 
@@ -186,10 +180,10 @@ public class KafkaLagServiceImpl extends BaseServiceImpl implements KafkaLagServ
         List<SeatunnelConnection> connections = connectionService.allConnections();
         SeatunnelObjectExpander expander =
                 new SeatunnelObjectExpander(connections, (connection, parent) -> Collections.emptyList(), hostGuard);
-        List<Source> sources = new ArrayList<>();
+        List<SeatunnelKafkaSource> sources = new ArrayList<>();
         for (TaskDefinition task : tasks) {
             for (PluginEnd end : sources(task)) {
-                sources.add(source(task, end, expander));
+                sources.add(SeatunnelKafkaSource.of(task, end, expander));
             }
         }
         if (sources.isEmpty()) {
@@ -215,14 +209,14 @@ public class KafkaLagServiceImpl extends BaseServiceImpl implements KafkaLagServ
         }
 
         // the groups of each Kafka cluster, read at the same time
-        Map<String, List<Source>> byCluster = new LinkedHashMap<>();
+        Map<String, List<SeatunnelKafkaSource>> byCluster = new LinkedHashMap<>();
         sources.stream().filter(source -> source.connection != null)
                 .forEach(source -> byCluster.computeIfAbsent(source.clusterKey(), key -> new ArrayList<>())
                         .add(source));
         Map<String, CompletableFuture<Map<String, KafkaConsumerLag.GroupLag>>> reads = new LinkedHashMap<>();
         byCluster.forEach((cluster, members) -> {
             Map<String, KafkaConsumerLag.Topics> groups = new LinkedHashMap<>();
-            for (Source source : members) {
+            for (SeatunnelKafkaSource source : members) {
                 KafkaConsumerLag.Topics topics = groups.get(source.group);
                 groups.put(source.group, topics == null ? source.topics : merge(topics, source.topics));
             }
@@ -232,7 +226,7 @@ public class KafkaLagServiceImpl extends BaseServiceImpl implements KafkaLagServ
 
         // the groups read by more than one task: their offsets are shared
         Map<String, Set<Long>> groupTasks = new HashMap<>();
-        for (Source source : sources) {
+        for (SeatunnelKafkaSource source : sources) {
             if (source.connection != null) {
                 groupTasks.computeIfAbsent(source.clusterKey() + "|" + source.group, key -> new LinkedHashSet<>())
                         .add(source.task.getCode());
@@ -241,7 +235,7 @@ public class KafkaLagServiceImpl extends BaseServiceImpl implements KafkaLagServ
 
         List<KafkaLagVO> rows = new ArrayList<>();
         Set<String> sampledKeys = new LinkedHashSet<>();
-        for (Source source : sources) {
+        for (SeatunnelKafkaSource source : sources) {
             KafkaLagVO row = row(source, runs.get(source.task.getCode()), projects, workflows, now);
             if (source.connection != null) {
                 KafkaConsumerLag.GroupLag lag;
@@ -279,10 +273,7 @@ public class KafkaLagServiceImpl extends BaseServiceImpl implements KafkaLagServ
         }
         List<PluginEnd> sources;
         try {
-            ParsedJob job = SeatunnelLineageParser.parse(
-                    SeatunnelTaskConfigs.read(task, storageOperator.getIfAvailable()));
-            sources = job.sources().stream().filter(end -> ConnectionType.KAFKA.name().equals(end.category()))
-                    .collect(Collectors.toList());
+            sources = SeatunnelKafkaSource.parse(task, storageOperator.getIfAvailable());
         } catch (Exception e) {
             log.debug("Read the config of the SeaTunnel task {} failed", task.getCode(), e);
             sources = Collections.emptyList();
@@ -291,78 +282,7 @@ public class KafkaLagServiceImpl extends BaseServiceImpl implements KafkaLagServ
         return sources;
     }
 
-    private static Source source(TaskDefinition task, PluginEnd end, SeatunnelObjectExpander expander) {
-        Source source = new Source(task, end);
-        Map<String, String> options = end.options();
-        String group = options.getOrDefault("consumer.group", "").trim();
-        source.group = group.isEmpty() ? DEFAULT_GROUP : group;
-        List<String> names = new ArrayList<>();
-        List<String> patterns = new ArrayList<>();
-        List<String> shown = new ArrayList<>();
-        boolean parameterTopic = false;
-        boolean missingTopic = false;
-        for (DeclaredObject object : end.objects()) {
-            if (object.mode() == LineageMode.LITERAL && object.table() != null) {
-                names.add(object.table().table());
-                shown.add(object.table().table());
-            } else if (object.mode() == LineageMode.REGEX && object.pathRegex() != null) {
-                patterns.add(object.pathRegex());
-                shown.add(object.pathRegex() + " (pattern)");
-            } else if (object.mode() == LineageMode.PARAM) {
-                parameterTopic = true;
-                shown.add(object.rule());
-            } else {
-                missingTopic = true;
-                shown.add(object.rule());
-            }
-        }
-        source.topics = new KafkaConsumerLag.Topics(names, patterns);
-        source.topicsText = String.join(", ", shown);
-        source.address = end.address();
-
-        if (source.group.contains("${")) {
-            source.problem = "the consumer.group is a parameter of the task, it is known when the task runs";
-            return source;
-        }
-        if (parameterTopic) {
-            source.problem = "the topic is a parameter of the task, it is known when the task runs";
-            return source;
-        }
-        if (missingTopic || (names.isEmpty() && patterns.isEmpty())) {
-            source.problem = "the Kafka source has no topic: set topic, or topic in each item of tables_configs or "
-                    + "table_list";
-            return source;
-        }
-        if ("false".equalsIgnoreCase(options.getOrDefault("commit_on_checkpoint", "true").trim())
-                && !"true".equalsIgnoreCase(options.getOrDefault("kafka.config.enable.auto.commit", "").trim())) {
-            source.problem = "commit_on_checkpoint is false and the offsets are not committed automatically: "
-                    + "the group commits no offset, its lag can not be told";
-            return source;
-        }
-        Optional<SeatunnelConnection> registered = expander.registeredOf(end);
-        if (registered.isPresent()) {
-            source.connection = registered.get();
-            source.connKey = registered.get().key();
-            return source;
-        }
-        String servers = options.getOrDefault("bootstrap.servers", "").trim();
-        String protocol = options.getOrDefault("kafka.config.security.protocol", "PLAINTEXT").trim();
-        if (servers.isEmpty() || servers.contains("${")) {
-            source.problem = "the brokers are a parameter of the task or are not set";
-        } else if (!"PLAINTEXT".equalsIgnoreCase(protocol)) {
-            source.problem = "the brokers " + servers + " are not a registered SeaTunnel connection, the " + protocol
-                    + " credentials are unknown: register the Kafka connection in the security center";
-        } else {
-            Map<String, String> params = new HashMap<>();
-            params.put("bootstrap_servers", servers);
-            params.put("security_protocol", "PLAINTEXT");
-            source.connection = new SeatunnelConnection("", servers, ConnectionType.KAFKA, params,
-                    Collections.emptyMap());
-        }
-        return source;
-    }
-
-    private static KafkaLagVO row(Source source, SeatunnelTaskRunStat run, Map<Long, String> projects,
+    private static KafkaLagVO row(SeatunnelKafkaSource source, SeatunnelTaskRunStat run, Map<Long, String> projects,
                                   Map<Long, Long> workflows, long now) {
         KafkaLagVO row = new KafkaLagVO();
         row.setTaskCode(source.task.getCode());
@@ -389,7 +309,7 @@ public class KafkaLagServiceImpl extends BaseServiceImpl implements KafkaLagServ
     /**
      * Fills the lag of the topics of the source, the group may read more topics for other tasks
      */
-    private void fill(KafkaLagVO row, Source source, KafkaConsumerLag.GroupLag lag, long now,
+    private void fill(KafkaLagVO row, SeatunnelKafkaSource source, KafkaConsumerLag.GroupLag lag, long now,
                       Set<String> sampledKeys) {
         if (lag.error() != null) {
             row.setStatus(KafkaLagVO.ERROR);
@@ -474,28 +394,4 @@ public class KafkaLagServiceImpl extends BaseServiceImpl implements KafkaLagServ
     /**
      * A Kafka source of a task, with its group, its topics and the connection to its cluster
      */
-    private static final class Source {
-
-        final TaskDefinition task;
-        final PluginEnd end;
-        String group;
-        KafkaConsumerLag.Topics topics;
-        String topicsText;
-        String address;
-        String connKey;
-        SeatunnelConnection connection;
-        /** why the lag is not read */
-        String problem;
-
-        Source(TaskDefinition task, PluginEnd end) {
-            this.task = task;
-            this.end = end;
-        }
-
-        String clusterKey() {
-            return connKey != null && !connKey.isEmpty() ? "conn:" + connKey
-                    : "addr:" + connection.param(
-                            "bootstrap_servers");
-        }
-    }
 }

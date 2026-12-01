@@ -50,6 +50,11 @@ import ch.qos.logback.core.OutputStreamAppender;
  * <p>
  * The file is changed in place, never renamed: the task log appender keeps appending to it (O_APPEND). The lock of
  * the appender is held while the file is compacted, so that no line is written meanwhile.
+ * <p>
+ * <b>Nothing is logged while the lock of the appender is held.</b> Logback takes the lock of the
+ * {@code SiftingAppender} of the worker (the monitor of {@code AppenderBase.doAppend}) and then the lock of the file
+ * appender; a log line written under the lock of the file appender takes them in the other order and deadlocks with
+ * any thread writing a task log, which stops every log line of the worker, including its RPC handlers.
  */
 @Slf4j
 public class SeatunnelLogCompactor implements AutoCloseable {
@@ -200,7 +205,45 @@ public class SeatunnelLogCompactor implements AutoCloseable {
     /**
      * @return whether the log was compacted
      */
-    public synchronized boolean compact() throws IOException {
+    public boolean compact() throws IOException {
+        Compaction compaction = compactUnderLock();
+        if (compaction == null) {
+            return false;
+        }
+        // Logged once the lock of the appender is released, see the class comment
+        log.info("Compacted the task log {}: {} -> {} bytes, {} lines omitted, the writes {}", file,
+                compaction.before, compaction.after, compaction.omittedLines,
+                compaction.locked ? "waited" : "went on");
+        return true;
+    }
+
+    /**
+     * The result of a compaction, logged after the lock of the appender is released
+     */
+    static final class Compaction {
+
+        final long before;
+
+        final long after;
+
+        final long omittedLines;
+
+        final boolean locked;
+
+        Compaction(long before, long after, long omittedLines, boolean locked) {
+            this.before = before;
+            this.after = after;
+            this.omittedLines = omittedLines;
+            this.locked = locked;
+        }
+    }
+
+    /**
+     * Compacts the file under the lock of the appender. Nothing here may log: see the class comment.
+     *
+     * @return the compaction, null when the log was not compacted
+     */
+    private synchronized Compaction compactUnderLock() throws IOException {
         Lock lock = writeLock == null ? null : writeLock.get();
         if (lock == null) {
             return compact(false);
@@ -215,26 +258,27 @@ public class SeatunnelLogCompactor implements AutoCloseable {
 
     /**
      * @param locked whether the writes to the file wait
+     * @return the compaction, null when the log was not compacted
      */
-    private boolean compact(boolean locked) throws IOException {
+    private Compaction compact(boolean locked) throws IOException {
         try (RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
             long length = raf.length();
             if (length <= maxBytes) {
-                return false;
+                return null;
             }
             if (headEnd < 0) {
                 headEnd = lineStartAtOrBefore(raf, Math.min(headBytes, length));
             }
             long tailStart = lineStartAtOrAfter(raf, length - tailBytes, length);
             if (tailStart <= headEnd) {
-                return false;
+                return null;
             }
             scanOmitted(raf, headEnd, tailStart);
             byte[] marker = String.format("%s%d 行日志（%s ~ %s），流作业只保留开头和最近的日志 ......%n", MARKER,
                     omittedLines, firstOmittedTime == null ? "?" : firstOmittedTime,
                     lastOmittedTime == null ? "?" : lastOmittedTime).getBytes(StandardCharsets.UTF_8);
             if (headEnd + marker.length > tailStart) {
-                return false;
+                return null;
             }
             raf.seek(headEnd);
             raf.write(marker);
@@ -260,9 +304,7 @@ public class SeatunnelLogCompactor implements AutoCloseable {
                 end = current;
             }
             raf.setLength(target);
-            log.info("Compacted the task log {}: {} -> {} bytes, {} lines omitted, the writes {}", file, length,
-                    target, omittedLines, locked ? "waited" : "went on");
-            return true;
+            return new Compaction(length, target, omittedLines, locked);
         }
     }
 

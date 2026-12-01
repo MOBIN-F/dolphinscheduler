@@ -41,6 +41,7 @@ import StartModal from './components/start-modal'
 import TimingModal from './components/timing-modal'
 import VersionModal from './components/version-modal'
 import CopyModal from './components/copy-modal'
+import MigrateModal from './components/migrate-modal'
 import type { Router } from 'vue-router'
 import Search from '@/components/input-search'
 import DependenciesModal from '@/views/projects/components/dependencies/dependencies-modal'
@@ -236,6 +237,26 @@ export default defineComponent({
                     )
                   }}
                 </NTooltip>
+                <NTooltip>
+                  {{
+                    default: () => t('project.workflow.migrate_tips'),
+                    trigger: () => (
+                      <NButton
+                        tag='div'
+                        size='small'
+                        type='primary'
+                        disabled={this.checkedRowKeys.length <= 0}
+                        onClick={() => {
+                          this.migrateCodes = [...this.checkedRowKeys]
+                          this.migrateShowRef = true
+                        }}
+                        class='btn-delete-all'
+                      >
+                        {t('project.workflow.batch_migrate')}
+                      </NButton>
+                    )
+                  }}
+                </NTooltip>
               </NSpace>
               <NPagination
                 v-model:page={this.page}
@@ -271,6 +292,12 @@ export default defineComponent({
         <CopyModal
           v-model:codes={this.checkedRowKeys}
           v-model:show={this.copyShowRef}
+          onUpdateList={this.handleCopyUpdateList}
+        />
+        <MigrateModal
+          codes={this.migrateCodes}
+          projectCode={this.projectCode}
+          v-model:show={this.migrateShowRef}
           onUpdateList={this.handleCopyUpdateList}
         />
         <DependenciesModal

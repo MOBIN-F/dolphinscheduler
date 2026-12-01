@@ -85,7 +85,7 @@ export function exportSync(query: SyncQuery) {
 }
 
 /**
- * The name of a SeaTunnel task from its config, e.g. mysql_orders_to_databricks_orders
+ * The name of a SeaTunnel task from its config: <source>_<sink table>_<sink>, e.g. kafka_orders_postgresql
  */
 export function generateTaskName(script: string): Promise<string> {
   return axios({

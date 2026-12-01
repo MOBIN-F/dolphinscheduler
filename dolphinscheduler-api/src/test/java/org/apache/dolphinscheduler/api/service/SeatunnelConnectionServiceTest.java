@@ -372,4 +372,26 @@ public class SeatunnelConnectionServiceTest {
                 "a ${stconn.pg_dw.password} b ${stconn.api.token} c ${stconn.pg_dw.password} ${not.a.ref}"));
         Assertions.assertEquals(Arrays.asList("pg_dw", "api"), keys);
     }
+
+    @Test
+    public void testPeekKafkaMessagesIsChecked() {
+        org.apache.dolphinscheduler.ai.connection.KafkaMessagePeeker.PeekRequest latest =
+                new org.apache.dolphinscheduler.ai.connection.KafkaMessagePeeker.PeekRequest(null, null, null, null, 5);
+        // the messages of a Kafka connection only
+        saved("pg_dw", "POSTGRESQL", "{}", Collections.singletonMap("password", "p"));
+        assertThrowsServiceException(Status.SEATUNNEL_CONNECTION_PARAM_INVALID,
+                () -> service.peek(admin, "pg_dw", "orders", latest));
+        // a connection which is not granted to the user
+        saved("kafka_prod", "KAFKA", "{\"bootstrap_servers\":\"k:9092\",\"security_protocol\":\"PLAINTEXT\"}",
+                Collections.emptyMap());
+        when(connectionUserDao.queryConnectionIdsByUserId(2)).thenReturn(Collections.emptyList());
+        assertThrowsServiceException(Status.SEATUNNEL_CONNECTION_NOT_AUTHORIZED,
+                () -> service.peek(user, "kafka_prod", "orders", latest));
+        // a topic is required
+        assertThrowsServiceException(Status.REQUEST_PARAMS_NOT_VALID_ERROR,
+                () -> service.peek(admin, "kafka_prod", " ", latest));
+        // without the Kafka browser of the AI assistant
+        assertThrowsServiceException(Status.SEATUNNEL_CONNECTION_FAILED,
+                () -> service.peek(admin, "kafka_prod", "orders", latest));
+    }
 }

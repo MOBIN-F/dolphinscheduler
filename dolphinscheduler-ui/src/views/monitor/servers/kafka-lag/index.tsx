@@ -21,6 +21,7 @@ import {
   h,
   onMounted,
   onUnmounted,
+  ref,
   toRefs,
   watch
 } from 'vue'
@@ -42,6 +43,7 @@ import {
 import { ExclamationCircleOutlined, SyncOutlined } from '@vicons/antd'
 import { useI18n } from 'vue-i18n'
 import { useKafkaLag } from './use-kafka-lag'
+import KafkaStartModal from '@/components/seatunnel/kafka-start-modal'
 import styles from './index.module.scss'
 import type { DataTableColumns } from 'naive-ui'
 import type {
@@ -94,7 +96,17 @@ const kafkaLag = defineComponent({
       }
     }
 
-    return { t, ...toRefs(variables), getLags, shown, openWorkflow }
+    // the start position of the consumer group of a task
+    const startTarget = ref<KafkaLag | null>(null)
+
+    return {
+      t,
+      ...toRefs(variables),
+      getLags,
+      shown,
+      openWorkflow,
+      startTarget
+    }
   },
   render() {
     const { t, shown, loading, getLags, openWorkflow } = this
@@ -287,6 +299,22 @@ const kafkaLag = defineComponent({
           row.status === 'OK' || row.status === 'NOT_COMMITTED'
             ? `${row.committedPartitions} / ${row.partitions}`
             : '-'
+      },
+      {
+        title: t('monitor.kafka_lag.operation'),
+        key: 'operation',
+        width: 110,
+        fixed: 'right',
+        render: (row) =>
+          row.taskCode && row.projectCode ? (
+            <NButton
+              size='tiny'
+              secondary
+              onClick={() => (this.startTarget = row)}
+            >
+              {t('project.kafka_start.button')}
+            </NButton>
+          ) : null
       }
     ]
 
@@ -390,6 +418,17 @@ const kafkaLag = defineComponent({
             />
           </NSpace>
         </NCard>
+        {this.startTarget ? (
+          <KafkaStartModal
+            show={!!this.startTarget}
+            onUpdate:show={(value: boolean) => {
+              if (!value) this.startTarget = null
+            }}
+            projectCode={this.startTarget.projectCode}
+            taskCode={this.startTarget.taskCode}
+            onApplied={() => getLags()}
+          />
+        ) : null}
       </NSpace>
     )
   }

@@ -26,7 +26,9 @@ import org.apache.dolphinscheduler.ai.connection.ConnectionSelection;
 import org.apache.dolphinscheduler.ai.connection.ConnectionToolBackend;
 import org.apache.dolphinscheduler.ai.connection.ConnectionType;
 import org.apache.dolphinscheduler.ai.connection.DescribedField;
+import org.apache.dolphinscheduler.ai.connection.KafkaConnectionBrowser;
 import org.apache.dolphinscheduler.ai.connection.KafkaConsumerGroups;
+import org.apache.dolphinscheduler.ai.connection.KafkaMessagePeeker;
 import org.apache.dolphinscheduler.ai.connection.ObjectDescription;
 import org.apache.dolphinscheduler.api.dto.seatunnel.CdcCheckItem;
 import org.apache.dolphinscheduler.api.dto.seatunnel.ConnectionContextRequest;
@@ -116,7 +118,13 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
         this.taskDefinitionMapper = taskDefinitionMapper;
         this.browsers = browsers;
         this.cdcServerTimeZone = aiProperties.getSeatunnel().getCdcServerTimeZone();
+        this.connectionTimeout = aiProperties.getConnection().getTimeout();
     }
+
+    /**
+     * How long the messages of a topic are waited for
+     */
+    private final java.time.Duration connectionTimeout;
 
     @Override
     public List<Map<String, Object>> types() {
@@ -295,6 +303,36 @@ public class SeatunnelConnectionServiceImpl extends BaseServiceImpl implements S
         org.apache.dolphinscheduler.ai.connection.SeatunnelConnection connection =
                 toConnection(usable(loginUser, connKey));
         return browse(connection, browser -> browser.describe(connection, object));
+    }
+
+    @Override
+    public KafkaMessagePeeker.PeekResult peek(User loginUser, String connKey, String topic,
+                                              KafkaMessagePeeker.PeekRequest request) {
+        org.apache.dolphinscheduler.ai.connection.SeatunnelConnection connection =
+                toConnection(usable(loginUser, connKey));
+        if (connection.type() != ConnectionType.KAFKA) {
+            throw new ServiceException(Status.SEATUNNEL_CONNECTION_PARAM_INVALID,
+                    "the messages of a " + connection.type().label() + " connection can not be read, only of Kafka");
+        }
+        if (topic == null || topic.trim().isEmpty()) {
+            throw new ServiceException(Status.REQUEST_PARAMS_NOT_VALID_ERROR, "topic");
+        }
+        KafkaConnectionBrowser browser = browsers.stream().filter(KafkaConnectionBrowser.class::isInstance)
+                .map(KafkaConnectionBrowser.class::cast).findFirst()
+                .orElseThrow(() -> new ServiceException(Status.SEATUNNEL_CONNECTION_FAILED,
+                        connection.type().label() + " needs the AI assistant to be enabled"));
+        KafkaMessagePeeker.PeekResult result;
+        try {
+            result = new KafkaMessagePeeker(browser, connectionTimeout).peek(connection, topic.trim(), request);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            // the reason told to the user, e.g. the offset is out of the partition, the authentication failed
+            log.warn("Failed to read the messages of the topic {} of the SeaTunnel connection {}: {}", topic,
+                    connKey, e.getMessage());
+            throw new ServiceException(Status.SEATUNNEL_CONNECTION_FAILED, e.getMessage());
+        }
+        log.info("User {} read {} messages of the topic {} of the SeaTunnel connection {} from {}",
+                loginUser.getUserName(), result.messages().size(), topic, connKey, request.position());
+        return result;
     }
 
     @Override

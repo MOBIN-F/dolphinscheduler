@@ -1137,10 +1137,15 @@ public final class SinkTableChecker {
             String target = castType.toUpperCase(Locale.ROOT).replaceAll("\\s*\\(.*$", "");
             SqlConversions.Kind from = SqlConversions.kind(fromType);
             if ((target.equals("TIMESTAMP") || target.equals("DATETIME")) && from == SqlConversions.Kind.BIGINT) {
-                boolean seconds = note != null && note.contains("epoch seconds");
+                SqlConversions.EpochUnit unit = SqlConversions.EpochUnit.of(note, false);
+                String other = unit == SqlConversions.EpochUnit.SECONDS
+                        ? ", but the values are epoch seconds (the result is in 1970)"
+                        : unit == SqlConversions.EpochUnit.MICROSECONDS || unit == SqlConversions.EpochUnit.NANOSECONDS
+                                ? ", but the values are epoch " + unit.name().toLowerCase(Locale.ROOT)
+                                        + " (the result is far in the future)"
+                                : "";
                 issues.add(ValidationIssue.warning(sql.location(), text + " reads epoch milliseconds in the time "
-                        + "zone of the SeaTunnel server" + (seconds ? ", but the values are epoch seconds (the "
-                                + "result is in 1970)" : "")
+                        + "zone of the SeaTunnel server" + other
                         + ": use " + SqlConversions.expression(inner, fromType, "timestamp", note)
                         + " (the time zone of the table, UTC by default)"));
             }

@@ -127,6 +127,8 @@ const NodeDetail = defineComponent({
           <SeatunnelContextBar
             context={seatunnelAi.connections}
             session={seatunnelAi}
+            projectCode={projectCode}
+            taskCode={data.code}
             readonly={!!unref(readonly)}
           />
         )}

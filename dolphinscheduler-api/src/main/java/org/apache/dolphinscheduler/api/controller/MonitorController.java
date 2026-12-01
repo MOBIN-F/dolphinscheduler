@@ -30,7 +30,9 @@ import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelClusterDTO;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelRestoreCandidates;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelRestoreResult;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelSavepointResult;
+import org.apache.dolphinscheduler.api.enums.Status;
 import org.apache.dolphinscheduler.api.exceptions.ApiException;
+import org.apache.dolphinscheduler.api.exceptions.ServiceException;
 import org.apache.dolphinscheduler.api.service.MonitorService;
 import org.apache.dolphinscheduler.api.service.seatunnel.KafkaLagService;
 import org.apache.dolphinscheduler.api.service.seatunnel.SeatunnelClusterService;
@@ -47,6 +49,7 @@ import org.apache.dolphinscheduler.task.executor.dto.TaskExecutorDTO;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -140,11 +143,21 @@ public class MonitorController extends BaseController {
     }
 
     @Operation(summary = "savepointSeatunnelCluster", description = "SAVEPOINT_SEATUNNEL_CLUSTER_NOTES")
+    @Parameters({
+            @Parameter(name = "jobIds", description = "the jobs to stop, separated by commas; all the running jobs when empty", schema = @Schema(implementation = String.class))
+    })
     @PostMapping(value = "/seatunnel-cluster/savepoint")
     @ResponseStatus(HttpStatus.OK)
     @ApiException(SEATUNNEL_SAVEPOINT_ERROR)
-    public Result<List<SeatunnelSavepointResult>> savepointSeatunnelCluster(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser) {
-        return Result.success(seatunnelClusterService.savepointAll(loginUser));
+    public Result<List<SeatunnelSavepointResult>> savepointSeatunnelCluster(@Parameter(hidden = true) @RequestAttribute(value = Constants.SESSION_USER) User loginUser,
+                                                                            @RequestParam(value = "jobIds", required = false) String jobIds) {
+        List<String> ids = jobIds == null ? Collections.emptyList()
+                : Arrays.stream(jobIds.split(",")).map(String::trim).filter(StringUtils::isNumeric)
+                        .collect(Collectors.toList());
+        if (jobIds != null && !jobIds.trim().isEmpty() && ids.isEmpty()) {
+            throw new ServiceException(Status.REQUEST_PARAMS_NOT_VALID_ERROR, "jobIds");
+        }
+        return Result.success(seatunnelClusterService.savepointAll(loginUser, ids));
     }
 
     @Operation(summary = "querySeatunnelRestoreCandidates", description = "RESTORE_SEATUNNEL_CANDIDATES_NOTES")

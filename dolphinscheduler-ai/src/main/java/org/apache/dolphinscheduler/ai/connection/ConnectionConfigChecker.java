@@ -40,7 +40,7 @@ public final class ConnectionConfigChecker {
 
     public static List<ValidationIssue> check(String configText, List<ConnectionSelection> selections) {
         List<ValidationIssue> issues = new ArrayList<>();
-        if (selections == null || selections.stream().allMatch(selection -> selection.kafkaGroupPrefix().isEmpty())) {
+        if (selections == null) {
             return issues;
         }
         Config config;
@@ -50,9 +50,10 @@ public final class ConnectionConfigChecker {
             // The syntax errors are reported by the local validation
             return issues;
         }
-        if (!config.hasPath("source")) {
+        if (!config.hasPath("source") || config.getValue("source").valueType() != ConfigValueType.OBJECT) {
             return issues;
         }
+        checkStartModes(config, issues);
         for (ConnectionSelection selection : selections) {
             String prefix = selection.kafkaGroupPrefix();
             if (prefix.isEmpty()) {
@@ -87,6 +88,29 @@ public final class ConnectionConfigChecker {
             }
         }
         return issues;
+    }
+
+    /**
+     * A start other than the committed offsets of the group is repeated by every start of a new job: the retries,
+     * the reruns and the manual starts of the task skip the messages to the latest ones (or read again from the
+     * time), the start position is set once in the consumer group instead
+     */
+    private static void checkStartModes(Config config, List<ValidationIssue> issues) {
+        for (Map.Entry<String, ConfigValue> plugin : config.getObject("source").entrySet()) {
+            if (!plugin.getKey().equalsIgnoreCase("Kafka")
+                    || plugin.getValue().valueType() != ConfigValueType.OBJECT) {
+                continue;
+            }
+            Config kafka = config.getConfig("source").getConfig("\"" + plugin.getKey() + "\"");
+            String startMode = string(kafka, "start_mode");
+            if (startMode != null && !startMode.equalsIgnoreCase("group_offsets")) {
+                issues.add(ValidationIssue.warning("source.Kafka", "start_mode = \"" + startMode + "\" is applied "
+                        + "again by every start of the job: a retry, a rerun or a manual start of the task starts "
+                        + "from " + startMode + " again and may skip messages. Keep start_mode = \"group_offsets\" "
+                        + "with auto.offset.reset = \"none\", the user sets the start once in \"Start position\" "
+                        + "(设置消费起点) of the task"));
+            }
+        }
     }
 
     private static String expected(ConnectionSelection selection) {

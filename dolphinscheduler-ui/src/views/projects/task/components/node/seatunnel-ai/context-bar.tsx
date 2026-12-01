@@ -48,6 +48,7 @@ import type {
   ObjectDescription
 } from '@/service/modules/seatunnel-connections/types'
 import ConnectionPicker from './connection-picker'
+import KafkaStartModal from '@/components/seatunnel/kafka-start-modal'
 import { describedFieldNames } from './use-connection-context'
 import type { ConnectionContext } from './use-connection-context'
 import type { AiSession } from '@/components/ai-assistant/use-ai-session'
@@ -73,6 +74,15 @@ export default defineComponent({
     // Sends the request to synchronize the selected source to the selected sink
     session: {
       type: Object as PropType<AiSession>
+    },
+    // The task, for the start position of its Kafka source
+    projectCode: {
+      type: Number as PropType<number>,
+      default: undefined
+    },
+    taskCode: {
+      type: Number as PropType<number>,
+      default: undefined
     }
   },
   setup(props) {
@@ -93,10 +103,13 @@ export default defineComponent({
     // Whether the user talked with the AI, the notes of the selection changes do not count
     const chatted = () =>
       !!props.session?.state.messages.some((message) => !message.note)
-    // Expanded in a new conversation until the user toggles it
+    // The choice of the user to collapse or expand the bar, null before it
     const toggled = ref<boolean | null>(null)
+    // The start position of the consumer group of a Kafka source
+    const showKafkaStart = ref(false)
+    // Expanded until the user collapses it
     const expanded = computed(() =>
-      toggled.value !== null ? toggled.value : !chatted()
+      toggled.value !== null ? toggled.value : true
     )
     // Browse results by connection key and parent path
     const nodes = reactive<Record<string, BrowseNode[]>>({})
@@ -393,7 +406,6 @@ export default defineComponent({
       session.send(
         chatted() ? text + t('project.node.ai_sync_regenerate') : text
       )
-      toggled.value = false
     }
 
     const renderSyncButton = (small: boolean) => {
@@ -627,6 +639,25 @@ export default defineComponent({
           <span class={styles.status}>{renderStatus(role)}</span>
           {newTable && renderNewTable(role)}
           {type?.type === 'S3' && renderS3(role)}
+          {role === 'SOURCE' &&
+            type?.type === 'KAFKA' &&
+            props.projectCode &&
+            props.taskCode && (
+              <NTooltip>
+                {{
+                  trigger: () => (
+                    <NButton
+                      size='tiny'
+                      secondary
+                      onClick={() => (showKafkaStart.value = true)}
+                    >
+                      {t('project.kafka_start.button')}
+                    </NButton>
+                  ),
+                  default: () => t('project.kafka_start.button_tips')
+                }}
+              </NTooltip>
+            )}
           {fieldNames.length > 0 && (
             <div class={styles.keys}>
               <span class={styles['keys-label']}>
@@ -702,6 +733,14 @@ export default defineComponent({
               )}
             </div>
           )}
+          {props.projectCode && props.taskCode ? (
+            <KafkaStartModal
+              show={showKafkaStart.value}
+              onUpdate:show={(value: boolean) => (showKafkaStart.value = value)}
+              projectCode={props.projectCode}
+              taskCode={props.taskCode}
+            />
+          ) : null}
         </div>
       )
     }

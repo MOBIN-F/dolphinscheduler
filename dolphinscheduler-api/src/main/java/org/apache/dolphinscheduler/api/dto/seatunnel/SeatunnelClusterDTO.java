@@ -152,5 +152,56 @@ public class SeatunnelClusterDTO {
         private Long readCount;
         private Long writeCount;
         private Long committedCount;
+
+        /**
+         * The DolphinScheduler task instance of the job, found by the name of the job; null for a job of another
+         * client
+         */
+        private Integer taskInstanceId;
+        private String taskName;
+        private Long taskCode;
+        /**
+         * host:port of the DolphinScheduler worker of the task instance, where the client of the job runs
+         */
+        private String workerHost;
+        private Integer workflowInstanceId;
+        private String workflowInstanceName;
+        private Long workflowDefinitionCode;
+        private Long projectCode;
+        private String projectName;
+        /**
+         * The other running task instances of the same job name, e.g. of a worker that died; 0 normally
+         */
+        private int staleInstances;
+
+        /**
+         * The nodes of the cluster which run the tasks of the job
+         */
+        private List<EngineNode> engineNodes = new ArrayList<>();
+        /**
+         * Whether every node told its tasks: false when a REST address did not answer
+         */
+        private boolean engineNodesComplete = true;
+    }
+
+    /**
+     * A node of the cluster which runs tasks of a job
+     */
+    @Data
+    public static class EngineNode {
+
+        private String host;
+        /**
+         * The hazelcast port of the node, null when the node is not known by its address
+         */
+        private Integer port;
+        /**
+         * MASTER, WORKER or UNKNOWN
+         */
+        private String role;
+        /**
+         * The task groups of the job running on the node
+         */
+        private int taskGroups;
     }
 }

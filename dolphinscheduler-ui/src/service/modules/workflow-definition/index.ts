@@ -25,7 +25,9 @@ import {
   PageReq,
   ListReq,
   WorkflowDefinitionReq,
-  TargetCodeReq
+  TargetCodeReq,
+  WorkflowMigrationReport,
+  WorkflowMigrationResult
 } from './types'
 
 export function queryListPaging(params: PageReq & ListReq, code: number): any {
@@ -242,4 +244,36 @@ export function viewWorkflowDefinitionVariables(
     url: `/projects/${code}/workflow-definition/${workflowDefinitionCode}/view-variables`,
     method: 'get'
   })
+}
+
+/**
+ * What moving the workflows to another project does, nothing is changed
+ */
+export function checkWorkflowMigration(
+  data: { codes: string; targetProjectCode: number },
+  code: number
+): Promise<WorkflowMigrationReport> {
+  return axios({
+    url: `/projects/${code}/workflow-definition/migrate/check`,
+    method: 'post',
+    data
+  }) as unknown as Promise<WorkflowMigrationReport>
+}
+
+/**
+ * Moves the workflows with their tasks, versions, schedules and history, the codes are kept
+ */
+export function migrateWorkflows(
+  data: {
+    codes: string
+    targetProjectCode: number
+    copyProjectParameters: boolean
+  },
+  code: number
+): Promise<WorkflowMigrationResult> {
+  return axios({
+    url: `/projects/${code}/workflow-definition/migrate`,
+    method: 'post',
+    data
+  }) as unknown as Promise<WorkflowMigrationResult>
 }

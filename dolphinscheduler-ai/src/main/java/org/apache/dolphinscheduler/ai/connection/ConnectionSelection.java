@@ -147,11 +147,13 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
                     + "the default group is shared by all the jobs.\n");
         }
         if (role == Role.SOURCE && connection.type() == ConnectionType.KAFKA) {
-            text.append("start_mode = \"group_offsets\" with auto.offset.reset = \"none\" is the default start: the "
-                    + "job continues from the committed offsets of its group; when they expired (deleted by the "
-                    + "retention of the topic) the job fails instead of skipping the messages. Keep \"none\", change "
-                    + "the start only when the user asks for another one (e.g. the history: start_mode = "
-                    + "\"earliest\", or a time: \"timestamp\" with start_mode.timestamp).\n");
+            text.append("Always start_mode = \"group_offsets\" with auto.offset.reset = \"none\": the job continues "
+                    + "from the committed offsets of its group; when they expired (deleted by the retention of the "
+                    + "topic) the job fails instead of skipping the messages. Another start_mode would be applied "
+                    + "again by every retry, rerun and start of the task. When the user asks for a start (the "
+                    + "latest, the earliest or a time), keep the config and tell the user to choose it in \"设置消费起点\" "
+                    + "(Start position) of the task after saving it, or in the start dialog: it is set once in the "
+                    + "consumer group.\n");
         }
         if (connection.type() == ConnectionType.WEBSOCKET) {
             text.append("WebSocket is a streaming source: the messages are parsed with `schema` (format json or text, "
@@ -370,7 +372,7 @@ public record ConnectionSelection(Role role, SeatunnelConnection connection, Lis
         List<String> config = new ArrayList<>();
         if (source) {
             // From the committed offsets of the group; expired offsets fail the job instead of skipping messages
-            // (the offsets of a new group are initialized before its first run)
+            // (the start position of a new group is set by the user before its first run)
             lines.add("start_mode = \"group_offsets\"");
             config.add("auto.offset.reset = \"none\"");
         }

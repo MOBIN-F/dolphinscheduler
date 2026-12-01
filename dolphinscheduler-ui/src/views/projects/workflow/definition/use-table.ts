@@ -69,6 +69,8 @@ export function useTable() {
     timingShowRef: ref(false),
     versionShowRef: ref(false),
     copyShowRef: ref(false),
+    migrateShowRef: ref(false),
+    migrateCodes: [] as Array<RowKey>,
     loadingRef: ref(false),
     setTimingDialogShowRef: ref(false),
     dependenciesData: ref({
@@ -263,7 +265,7 @@ export function useTable() {
       {
         title: t('project.workflow.operation'),
         key: 'operation',
-        ...COLUMN_WIDTH_CONFIG['operation'](10),
+        ...COLUMN_WIDTH_CONFIG['operation'](11),
         render: (row) =>
           h(TableAction, {
             row,
@@ -275,6 +277,7 @@ export function useTable() {
             onReleaseWorkflow: () => releaseWorkflow(row),
             onReleaseScheduler: () => releaseScheduler(row),
             onCopyWorkflow: () => copyWorkflow(row),
+            onMigrateWorkflow: () => migrateWorkflow(row),
             onGotoWorkflowTree: () => gotoWorkflowTree(row)
           })
       }
@@ -479,6 +482,12 @@ export function useTable() {
         })
       }
     }
+  }
+
+  // to another project, with its tasks, versions, schedule and history
+  const migrateWorkflow = (row: any) => {
+    variables.migrateCodes = [row.code]
+    variables.migrateShowRef = true
   }
 
   const copyWorkflow = (row: any) => {

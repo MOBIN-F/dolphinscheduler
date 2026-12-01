@@ -46,6 +46,9 @@ public final class SqlConversions {
 
     private static final Set<Kind> INTEGERS = EnumSet.of(Kind.TINYINT, Kind.SMALLINT, Kind.INT, Kind.BIGINT);
     private static final Pattern DECIMAL = Pattern.compile("(?i)^decimal\\s*\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*\\)$");
+    /** The format of the sampled times with a time zone, e.g. yyyy-MM-dd'T'HH:mm:ss.SSSSSS */
+    private static final Pattern ZONED_FORMAT =
+            Pattern.compile("timestamp with time zone \\(ISO 8601\\) (yyyy-MM-dd'T'HH:mm(?::ss(?:\\.S{1,9})?)?)");
     private static final Pattern FORMAT = Pattern.compile("looks like (?:timestamp|date) ([yMdHhms'T:/ .S-]+)$");
     /** The words which are quoted with backticks as a field or alias name in the Sql transform */
     private static final Set<String> KEYWORDS = Set.of("time", "date", "timestamp", "datetime", "user", "year", "month",
@@ -233,7 +236,7 @@ public final class SqlConversions {
             return field;
         }
         String text = note == null ? "" : note;
-        boolean seconds = text.contains("epoch seconds") || source == Kind.INT;
+        EpochUnit unit = EpochUnit.of(text, source == Kind.INT);
         switch (target) {
             case TIMESTAMP:
                 if (source == Kind.STRING) {
@@ -241,7 +244,7 @@ public final class SqlConversions {
                     return parse(field, text, DATETIME_FORMAT);
                 }
                 if (source == Kind.BIGINT || source == Kind.INT || source == Kind.INTEGER) {
-                    return epoch(field, seconds, DATETIME_FORMAT);
+                    return epoch(field, unit, DATETIME_FORMAT);
                 }
                 // the sink writes a date into a timestamp column
                 return source == Kind.DATE ? field : null;
@@ -254,7 +257,7 @@ public final class SqlConversions {
                     return "CAST(" + field + " AS DATE)";
                 }
                 if (source == Kind.BIGINT || source == Kind.INT || source == Kind.INTEGER) {
-                    return epoch(field, seconds, DATE_FORMAT);
+                    return epoch(field, unit, DATE_FORMAT);
                 }
                 return null;
             case TIME:
@@ -301,9 +304,54 @@ public final class SqlConversions {
     /**
      * An epoch number to a timestamp or a date in UTC: CAST(x AS TIMESTAMP) depends on the time zone of the server
      */
-    private static String epoch(String field, boolean seconds, String format) {
-        return "PARSEDATETIME(FROM_UNIXTIME(" + field + (seconds ? "" : " / 1000") + ", '" + format + "', '"
-                + TIME_ZONE + "'), '" + format + "')";
+    /**
+     * The precision of an epoch number, from the format of the sampled values
+     */
+    enum EpochUnit {
+
+        SECONDS(1L, 0), MILLISECONDS(1_000L, 3), MICROSECONDS(1_000_000L, 6), NANOSECONDS(1_000_000_000L, 9);
+
+        /** The units in a second */
+        final long perSecond;
+        /** The digits of the fraction of a second */
+        final int digits;
+
+        EpochUnit(long perSecond, int digits) {
+            this.perSecond = perSecond;
+            this.digits = digits;
+        }
+
+        /**
+         * @param integer an int: seconds, the epoch milliseconds do not fit an int
+         * @return the unit of the note, milliseconds when it is not known
+         */
+        static EpochUnit of(String note, boolean integer) {
+            String text = note == null ? "" : note;
+            for (EpochUnit unit : values()) {
+                if (text.contains("epoch " + unit.name().toLowerCase(Locale.ROOT))) {
+                    return unit;
+                }
+            }
+            return integer ? SECONDS : MILLISECONDS;
+        }
+    }
+
+    /**
+     * An epoch number to a timestamp or a date in UTC, in the precision of the number: FROM_UNIXTIME only gives
+     * the seconds, the fraction is added as text and parsed with the timestamp, e.g. for milliseconds
+     * {@code PARSEDATETIME(CONCAT(FROM_UNIXTIME(x / 1000, 'yyyy-MM-dd HH:mm:ss', 'UTC'), '.',
+     * LPAD(CAST(MOD(x, 1000) AS STRING), 3, '0')), 'yyyy-MM-dd HH:mm:ss.SSS')}.
+     * CAST(x AS TIMESTAMP) is not used, it depends on the time zone of the server.
+     */
+    private static String epoch(String field, EpochUnit unit, String format) {
+        String seconds = unit == EpochUnit.SECONDS ? field : field + " / " + unit.perSecond;
+        if (unit == EpochUnit.SECONDS || format.equals(DATE_FORMAT)) {
+            return "PARSEDATETIME(FROM_UNIXTIME(" + seconds + ", '" + format + "', '" + TIME_ZONE + "'), '" + format
+                    + "')";
+        }
+        return "PARSEDATETIME(CONCAT(FROM_UNIXTIME(" + seconds + ", '" + format + "', '" + TIME_ZONE + "'), '.', "
+                + "LPAD(CAST(MOD(" + field + ", " + unit.perSecond + ") AS STRING), " + unit.digits + ", '0')), '"
+                + format + "." + "S".repeat(unit.digits) + "')";
     }
 
     /**
@@ -312,8 +360,11 @@ public final class SqlConversions {
      */
     private static String parse(String field, String note, String fallback) {
         if (note.contains("timestamp with time zone")) {
-            // the local date and time as written, the offset is dropped
-            return "PARSEDATETIME(LEFT(REPLACE(" + field + ", 'T', ' '), 19), '" + DATETIME_FORMAT + "')";
+            // the local date and time as written with their fraction, the offset is dropped
+            Matcher zoned = ZONED_FORMAT.matcher(note);
+            String format = zoned.find() ? zoned.group(1).replace("'T'", " ") : DATETIME_FORMAT;
+            return "PARSEDATETIME(LEFT(REPLACE(" + field + ", 'T', ' '), " + format.length() + "), '" + format
+                    + "')";
         }
         Matcher matcher = FORMAT.matcher(note.trim());
         String format = matcher.find() ? matcher.group(1).trim() : fallback;

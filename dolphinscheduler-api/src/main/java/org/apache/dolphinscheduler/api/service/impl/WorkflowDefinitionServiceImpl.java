@@ -47,6 +47,7 @@ import org.apache.dolphinscheduler.api.service.TaskDefinitionService;
 import org.apache.dolphinscheduler.api.service.WorkflowDefinitionService;
 import org.apache.dolphinscheduler.api.service.WorkflowInstanceService;
 import org.apache.dolphinscheduler.api.service.WorkflowLineageService;
+import org.apache.dolphinscheduler.api.service.WorkflowMigrationService;
 import org.apache.dolphinscheduler.api.service.seatunnel.SeatunnelConnectionService;
 import org.apache.dolphinscheduler.api.utils.CheckUtils;
 import org.apache.dolphinscheduler.api.utils.PageInfo;
@@ -158,6 +159,9 @@ public class WorkflowDefinitionServiceImpl extends BaseServiceImpl implements Wo
 
     @Autowired
     private ProjectService projectService;
+
+    @Autowired
+    private WorkflowMigrationService workflowMigrationService;
 
     @Autowired
     private UserDao userDao;
@@ -1299,10 +1303,10 @@ public class WorkflowDefinitionServiceImpl extends BaseServiceImpl implements Wo
             log.warn("Project code is same as target project code, projectCode:{}.", projectCode);
             return;
         }
-
-        List<String> failedWorkflowList = new ArrayList<>();
-        doBatchOperateWorkflowDefinition(loginUser, targetProjectCode, failedWorkflowList, codes, false);
-        checkBatchOperateResult(projectCode, targetProjectCode, failedWorkflowList, false);
+        // The tasks, the versions, the schedules and the history move with the workflows, the codes are kept
+        List<Long> workflowCodes = Arrays.stream(codes.split(Constants.COMMA)).map(String::trim)
+                .filter(code -> !code.isEmpty()).map(Long::parseLong).collect(Collectors.toList());
+        workflowMigrationService.migrate(loginUser, projectCode, workflowCodes, targetProjectCode, false);
     }
 
     private void checkParams(User loginUser,

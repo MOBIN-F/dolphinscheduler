@@ -17,6 +17,7 @@
 
 package org.apache.dolphinscheduler.api.service.seatunnel;
 
+import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelClusterDTO;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelRestoreCandidates;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelRestoreResult;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelSavepointResult;
@@ -41,7 +42,23 @@ public interface SeatunnelRestoreService {
      *
      * @param taskInstanceIds the SeaTunnel task instances that ran before the stop
      */
-    void recordBatch(User loginUser, List<Integer> taskInstanceIds, List<SeatunnelSavepointResult> results);
+    default void recordBatch(User loginUser, List<Integer> taskInstanceIds, List<SeatunnelSavepointResult> results) {
+        recordBatch(loginUser, taskInstanceIds, results, java.util.Collections.emptyMap());
+    }
+
+    /**
+     * Records a "stop with savepoint" of several jobs, with where they ran
+     *
+     * @param jobs the running jobs by job id, with their DolphinScheduler worker and their nodes of the cluster
+     */
+    void recordBatch(User loginUser, List<Integer> taskInstanceIds, List<SeatunnelSavepointResult> results,
+                     java.util.Map<String, SeatunnelClusterDTO.Job> jobs);
+
+    /**
+     * @return the jobs of the last batch which are not restored yet: restorable, or whose task did not stop with
+     *         the savepoint yet; none when the batches are not recorded
+     */
+    List<SeatunnelRestoreCandidates.Item> pendingRestores(User loginUser);
 
     /**
      * Only for the administrator

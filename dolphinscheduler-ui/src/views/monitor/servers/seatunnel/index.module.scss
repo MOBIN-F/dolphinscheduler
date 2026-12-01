@@ -50,3 +50,18 @@
   font-size: 12px;
   opacity: 0.7;
 }
+
+.link {
+  color: var(--n-color-target, #2080f0);
+  cursor: pointer;
+  line-height: 1.4;
+
+  &:hover {
+    opacity: 0.8;
+  }
+}
+
+.muted {
+  font-size: 12px;
+  opacity: 0.65;
+}

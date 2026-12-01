@@ -19,6 +19,7 @@ package org.apache.dolphinscheduler.api.service.seatunnel;
 
 import org.apache.dolphinscheduler.ai.config.AiProperties;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelClusterDTO;
+import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelRestoreCandidates;
 import org.apache.dolphinscheduler.api.dto.seatunnel.SeatunnelSavepointResult;
 import org.apache.dolphinscheduler.api.enums.Status;
 import org.apache.dolphinscheduler.api.exceptions.ServiceException;
@@ -107,6 +108,20 @@ public class SeatunnelClusterServiceImpl implements SeatunnelClusterService {
     @Autowired(required = false)
     private SeatunnelRestoreService restoreService;
 
+    /**
+     * Finds the DolphinScheduler task instances of the running jobs, null in the tests
+     */
+    @Autowired(required = false)
+    private SeatunnelJobLocator jobLocator;
+
+    /**
+     * The thread of a task of a job: {@code TaskExecutionService} names it after the task group it runs. A node
+     * sharing its threads between the jobs (task_execution_thread_share_mode = ALL) does not name them.
+     */
+    private static final Pattern TASK_THREAD =
+            Pattern.compile(
+                    "^BlockingWorker-TaskGroupLocation\\{jobId=(\\d+), pipelineId=(\\d+), taskGroupId=(\\d+)\\}");
+
     @Autowired
     public SeatunnelClusterServiceImpl(AiProperties aiProperties) {
         this(aiProperties.getSeatunnel().getHome(), aiProperties.getSeatunnel().getRestUrls());
@@ -148,8 +163,9 @@ public class SeatunnelClusterServiceImpl implements SeatunnelClusterService {
     }
 
     @Override
-    public List<SeatunnelSavepointResult> savepointAll(User loginUser) {
+    public List<SeatunnelSavepointResult> savepointAll(User loginUser, List<String> jobIds) {
         checkAdmin(loginUser);
+        boolean some = jobIds != null && !jobIds.isEmpty();
         ClusterConfig config = config();
         List<SeatunnelClusterDTO.Job> jobs = null;
         List<String> failures = new ArrayList<>();
@@ -165,21 +181,58 @@ public class SeatunnelClusterServiceImpl implements SeatunnelClusterService {
             throw new ServiceException(Status.SEATUNNEL_SAVEPOINT_ERROR, "*",
                     "no REST address of the cluster answers: " + String.join("; ", failures));
         }
+        if (some && restoreService != null) {
+            // the restore knows the last batch only: the jobs of a previous batch would not be restored any more
+            List<SeatunnelRestoreCandidates.Item> pending = restoreService.pendingRestores(loginUser);
+            if (!pending.isEmpty()) {
+                throw new ServiceException(Status.SEATUNNEL_SAVEPOINT_RESTORE_FIRST, pending.size(),
+                        pending.stream().map(item -> StringUtils.defaultIfBlank(item.getTaskName(), item.getJobName()))
+                                .limit(5).collect(Collectors.joining(", "))
+                                + (pending.size() > 5 ? ", ..." : ""));
+            }
+        }
+        // where the jobs run, for the restore: the cluster asked again, not the cache
+        Map<String, SeatunnelClusterDTO.Job> located = new LinkedHashMap<>();
+        try {
+            for (SeatunnelClusterDTO.Job job : query(config).getRunningJobs()) {
+                located.put(job.getJobId(), job);
+            }
+        } catch (Exception e) {
+            log.warn("Find where the running SeaTunnel jobs run failed: {}", e.getMessage());
+        }
+        List<SeatunnelSavepointResult> results = new ArrayList<>();
+        List<SeatunnelClusterDTO.Job> stopped = jobs;
+        if (some) {
+            Set<String> wanted = new LinkedHashSet<>(jobIds);
+            stopped = jobs.stream().filter(job -> wanted.contains(job.getJobId())).collect(Collectors.toList());
+            Set<String> running = jobs.stream().map(SeatunnelClusterDTO.Job::getJobId).collect(Collectors.toSet());
+            wanted.stream().filter(jobId -> !running.contains(jobId))
+                    .forEach(jobId -> results.add(new SeatunnelSavepointResult(jobId, null, false,
+                            "the job does not run any more")));
+        }
         // before the stop: the tasks of the jobs stop with them
-        List<Integer> taskInstanceIds = restoreService == null ? Collections.emptyList()
-                : restoreService.runningSeatunnelTaskInstances();
-        List<CompletableFuture<SeatunnelSavepointResult>> savepoints = jobs.stream()
+        List<Integer> taskInstanceIds;
+        if (restoreService == null) {
+            taskInstanceIds = Collections.emptyList();
+        } else if (some) {
+            // the tasks of these jobs only: the other tasks keep running
+            taskInstanceIds = stopped.stream().map(job -> located.get(job.getJobId()))
+                    .filter(job -> job != null && job.getTaskInstanceId() != null)
+                    .map(SeatunnelClusterDTO.Job::getTaskInstanceId).distinct().collect(Collectors.toList());
+        } else {
+            taskInstanceIds = restoreService.runningSeatunnelTaskInstances();
+        }
+        List<CompletableFuture<SeatunnelSavepointResult>> savepoints = stopped.stream()
                 .filter(job -> StringUtils.isNumeric(job.getJobId()))
                 .map(job -> CompletableFuture.supplyAsync(
                         () -> stopWithSavepoint(config, job.getJobId(), job.getJobName()), PROBES))
                 .collect(Collectors.toList());
-        List<SeatunnelSavepointResult> results = savepoints.stream().map(CompletableFuture::join)
-                .collect(Collectors.toList());
+        savepoints.stream().map(CompletableFuture::join).forEach(results::add);
         cached = null;
-        log.info("User {} stopped {} jobs of the SeaTunnel cluster with a savepoint: {}", loginUser.getUserName(),
-                results.size(), results);
+        log.info("User {} stopped {} jobs of the SeaTunnel cluster with a savepoint{}: {}", loginUser.getUserName(),
+                results.size(), some ? " (" + jobIds.size() + " chosen)" : "", results);
         if (restoreService != null) {
-            restoreService.recordBatch(loginUser, taskInstanceIds, results);
+            restoreService.recordBatch(loginUser, taskInstanceIds, results, located);
         }
         return results;
     }
@@ -348,7 +401,131 @@ public class SeatunnelClusterServiceImpl implements SeatunnelClusterService {
         } catch (IOException e) {
             log.warn("Query the running jobs of the SeaTunnel cluster from {} failed: {}", url, e.getMessage());
         }
+        if (!cluster.getRunningJobs().isEmpty()) {
+            setEngineNodes(cluster, config);
+            if (jobLocator != null) {
+                try {
+                    jobLocator.locate(cluster.getRunningJobs());
+                } catch (Exception e) {
+                    log.warn("Find the task instances of the running SeaTunnel jobs failed: {}", e.getMessage());
+                }
+            }
+        }
         return cluster;
+    }
+
+    /**
+     * The nodes running the tasks of each job, from the threads of every node: the REST API of a node tells its own
+     * threads only
+     */
+    private void setEngineNodes(SeatunnelClusterDTO cluster, ClusterConfig config) {
+        List<String> urls = engineUrls(cluster, config);
+        boolean complete = true;
+        List<CompletableFuture<String>> threads = urls.stream()
+                .map(url -> CompletableFuture.supplyAsync(() -> {
+                    try {
+                        return get(url + "/running-threads", config.authorization);
+                    } catch (IOException e) {
+                        throw new IllegalStateException(e.getMessage(), e);
+                    }
+                }, PROBES))
+                .collect(Collectors.toList());
+        Map<String, Map<String, Integer>> byUrl = new LinkedHashMap<>();
+        for (int i = 0; i < urls.size(); i++) {
+            try {
+                byUrl.put(urls.get(i), taskGroups(threads.get(i).join()));
+            } catch (Exception e) {
+                complete = false;
+                log.debug("Query the threads of the SeaTunnel node {} failed", urls.get(i), e);
+            }
+        }
+        for (SeatunnelClusterDTO.Job job : cluster.getRunningJobs()) {
+            for (Map.Entry<String, Map<String, Integer>> node : byUrl.entrySet()) {
+                Integer taskGroups = node.getValue().get(job.getJobId());
+                if (taskGroups != null) {
+                    job.getEngineNodes().add(engineNode(node.getKey(), taskGroups, cluster.getNodes(), config));
+                }
+            }
+            job.setEngineNodesComplete(complete);
+        }
+    }
+
+    /**
+     * The REST addresses of the nodes which may run tasks: the online nodes of the cluster, which are the workers of
+     * a separated cluster (its masters run no task, the configured addresses are often the masters only), and the
+     * configured addresses which answered, for a node whose address in the cluster is not reachable
+     */
+    static List<String> engineUrls(SeatunnelClusterDTO cluster, ClusterConfig config) {
+        List<String> urls = new ArrayList<>();
+        for (SeatunnelClusterDTO.Node node : cluster.getNodes()) {
+            if (node.isOnline() && StringUtils.isNotBlank(node.getHost())) {
+                add(urls, config.urlOf(node.getHost()), config);
+            }
+        }
+        for (SeatunnelClusterDTO.Endpoint endpoint : cluster.getEndpoints()) {
+            if (endpoint.isReachable()) {
+                add(urls, endpoint.getUrl(), config);
+            }
+        }
+        return urls;
+    }
+
+    private static void add(List<String> urls, String url, ClusterConfig config) {
+        if (urls.stream().noneMatch(known -> config.sameUrl(known, url))) {
+            urls.add(url);
+        }
+    }
+
+    /**
+     * @return the task groups of each job running on a node, from the answer of its /running-threads
+     */
+    static Map<String, Integer> taskGroups(String json) {
+        JsonNode array = JSONUtils.parseObject(json, JsonNode.class);
+        Map<String, Set<String>> groups = new LinkedHashMap<>();
+        if (array != null && array.isArray()) {
+            for (JsonNode thread : array) {
+                String name = text(thread, "threadName");
+                Matcher matcher = name == null ? null : TASK_THREAD.matcher(name);
+                if (matcher != null && matcher.find()) {
+                    groups.computeIfAbsent(matcher.group(1), job -> new LinkedHashSet<>())
+                            .add(matcher.group(2) + "-" + matcher.group(3));
+                }
+            }
+        }
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        groups.forEach((job, locations) -> counts.put(job, locations.size()));
+        return counts;
+    }
+
+    /**
+     * @param url the REST address of the node, one per host
+     * @return the node of the address: its port and role when one online node of the cluster is on that host
+     */
+    static SeatunnelClusterDTO.EngineNode engineNode(String url, int taskGroups, List<SeatunnelClusterDTO.Node> nodes,
+                                                     ClusterConfig config) {
+        String host = hostOf(url);
+        SeatunnelClusterDTO.EngineNode engineNode = new SeatunnelClusterDTO.EngineNode();
+        engineNode.setHost(host);
+        engineNode.setTaskGroups(taskGroups);
+        engineNode.setRole(SeatunnelClusterDTO.Node.UNKNOWN);
+        List<SeatunnelClusterDTO.Node> onHost = nodes.stream()
+                .filter(SeatunnelClusterDTO.Node::isOnline)
+                .filter(node -> config.sameHost(host, node.getHost()))
+                .collect(Collectors.toList());
+        if (onHost.size() == 1) {
+            engineNode.setHost(onHost.get(0).getHost());
+            engineNode.setPort(onHost.get(0).getPort());
+            engineNode.setRole(onHost.get(0).getRole());
+        }
+        return engineNode;
+    }
+
+    static String hostOf(String url) {
+        try {
+            return new URL(url).getHost();
+        } catch (IOException e) {
+            return url;
+        }
     }
 
     /**
@@ -529,16 +706,58 @@ public class SeatunnelClusterServiceImpl implements SeatunnelClusterService {
         final Integer masterPort;
         final Integer workerPort;
         final boolean disabled;
+        /**
+         * The scheme and the http port of the REST API of every node, for the nodes found in the cluster: the
+         * addresses of the config may be the masters only, e.g. hazelcast-client.yaml
+         */
+        final String scheme;
+        final int httpPort;
         private final Map<String, String> addresses = new LinkedHashMap<>();
 
         ClusterConfig(List<String> urls, List<String> members, String authorization, Integer masterPort,
                       Integer workerPort, boolean disabled) {
+            this(urls, members, authorization, masterPort, workerPort, disabled, null);
+        }
+
+        ClusterConfig(List<String> urls, List<String> members, String authorization, Integer masterPort,
+                      Integer workerPort, boolean disabled, Integer httpPort) {
             this.urls = urls;
             this.members = members;
             this.authorization = authorization;
             this.masterPort = masterPort;
             this.workerPort = workerPort;
             this.disabled = disabled;
+            // without seatunnel.yaml: the scheme and the port of the first configured address
+            URL first = null;
+            try {
+                first = urls.isEmpty() ? null : new URL(urls.get(0));
+            } catch (IOException e) {
+                // not a url, the defaults
+            }
+            this.scheme = first == null ? "http" : first.getProtocol();
+            this.httpPort = httpPort != null ? httpPort
+                    : first != null && first.getPort() > 0 ? first.getPort() : DEFAULT_HTTP_PORT;
+        }
+
+        /**
+         * @return the REST address of a node of the cluster
+         */
+        String urlOf(String host) {
+            String name = host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
+            return scheme + "://" + name + ":" + httpPort;
+        }
+
+        /**
+         * @return whether two REST addresses are the same node: the same port on the same host
+         */
+        boolean sameUrl(String a, String b) {
+            try {
+                URL left = new URL(a);
+                URL right = new URL(b);
+                return left.getPort() == right.getPort() && sameHost(left.getHost(), right.getHost());
+            } catch (IOException e) {
+                return a.equals(b);
+            }
         }
 
         static ClusterConfig read(String home, String restUrls) {
@@ -571,14 +790,15 @@ public class SeatunnelClusterServiceImpl implements SeatunnelClusterService {
                         .map(url -> StringUtils.removeEnd(url, "/"))
                         .distinct()
                         .collect(Collectors.toList());
-                return new ClusterConfig(urls, members, authorization, masterPort, workerPort, false);
+                return new ClusterConfig(urls, members, authorization, masterPort, workerPort, false,
+                        integer(String.valueOf(http.get("port"))));
             }
             boolean disabled = !http.isEmpty()
                     && !Boolean.parseBoolean(String.valueOf(http.getOrDefault("enable-http", "true")));
             Integer httpPort = integer(String.valueOf(http.get("port")));
-            List<String> urls = disabled ? Collections.emptyList()
-                    : baseUrls(members, httpPort == null ? DEFAULT_HTTP_PORT : httpPort);
-            return new ClusterConfig(urls, members, authorization, masterPort, workerPort, disabled);
+            int port = httpPort == null ? DEFAULT_HTTP_PORT : httpPort;
+            List<String> urls = disabled ? Collections.emptyList() : baseUrls(members, port);
+            return new ClusterConfig(urls, members, authorization, masterPort, workerPort, disabled, port);
         }
 
         /**

@@ -26,14 +26,14 @@ import java.util.regex.Pattern;
 
 /**
  * The name of a SeaTunnel task from its config, the same config always gets the same name:
- * {@code <source type>_<source object>_to_<sink type>_<sink object>[_stream]}, lower case, letters, digits and
- * underscores only, e.g. {@code mysql_orders_to_databricks_orders} or {@code http_open_meteo_forecast_to_console}.
+ * {@code <source type>_<sink table>_<sink type>}, lower case, letters, digits and underscores only, e.g.
+ * {@code kafka_mt4_trades_postgresql} or {@code mysql_orders_databricks}. A sink without a table (e.g. Console, or a
+ * table of a parameter) takes the object of the source instead: {@code http_open_meteo_forecast_console}.
  */
 public final class SeatunnelTaskNamer {
 
     public static final int MAX_LENGTH = 64;
     private static final int MIN_OBJECT_LENGTH = 4;
-    private static final Pattern JOB_MODE = Pattern.compile("(?m)\\bjob\\.mode\\s*[=:]\\s*\"?([A-Za-z]+)");
     /**
      * The first string of a JSON array, e.g. the stream of {@code {"method":"SUBSCRIBE","params":["btcusdt@trade"]}}
      */
@@ -56,21 +56,15 @@ public final class SeatunnelTaskNamer {
         }
         String sourceType = type(job.sources().get(0)) + count(job.sources().size(), "src");
         String sinkType = type(job.sinks().get(0)) + count(job.sinks().size(), "sink");
-        String sourceObject = sourceObject(job.sources().get(0));
-        String sinkObject = sinkObject(job.sinks().get(0));
-        Matcher mode = JOB_MODE.matcher(configText);
-        String suffix = mode.find() && mode.group(1).equalsIgnoreCase("STREAMING") ? "_stream" : "";
-        // The objects are shortened first, the types are kept
-        while (length(sourceType, sourceObject, sinkType, sinkObject, suffix) > MAX_LENGTH) {
-            if (sourceObject.length() >= sinkObject.length() && sourceObject.length() > MIN_OBJECT_LENGTH) {
-                sourceObject = trim(sourceObject.substring(0, sourceObject.length() - 1));
-            } else if (sinkObject.length() > MIN_OBJECT_LENGTH) {
-                sinkObject = trim(sinkObject.substring(0, sinkObject.length() - 1));
-            } else {
-                break;
-            }
+        String table = sinkObject(job.sinks().get(0));
+        if (table.isEmpty()) {
+            table = sourceObject(job.sources().get(0));
         }
-        String name = join(sourceType, sourceObject) + "_to_" + join(sinkType, sinkObject) + suffix;
+        // The table is shortened, the types are kept
+        while (join(join(sourceType, table), sinkType).length() > MAX_LENGTH && table.length() > MIN_OBJECT_LENGTH) {
+            table = trim(table.substring(0, table.length() - 1));
+        }
+        String name = join(join(sourceType, table), sinkType);
         return name.length() > MAX_LENGTH ? trim(name.substring(0, MAX_LENGTH)) : name;
     }
 
@@ -200,11 +194,5 @@ public final class SeatunnelTaskNamer {
 
     private static String join(String first, String second) {
         return second.isEmpty() ? first : first.isEmpty() ? second : first + "_" + second;
-    }
-
-    private static int length(String sourceType, String sourceObject, String sinkType, String sinkObject,
-                              String suffix) {
-        return join(sourceType, sourceObject).length() + "_to_".length() + join(sinkType, sinkObject).length()
-                + suffix.length();
     }
 }

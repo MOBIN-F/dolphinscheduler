@@ -114,6 +114,29 @@ interface SeatunnelJob {
   readCount?: number
   writeCount?: number
   committedCount?: number
+  // the DolphinScheduler task instance of the job, found by the name of the job
+  taskInstanceId?: number | null
+  taskName?: string | null
+  taskCode?: number | null
+  // host:port of the DolphinScheduler worker, where the client of the job runs
+  workerHost?: string | null
+  workflowInstanceId?: number | null
+  workflowInstanceName?: string | null
+  workflowDefinitionCode?: number | null
+  projectCode?: number | null
+  projectName?: string | null
+  // the other running task instances of the job name, e.g. of a worker that died
+  staleInstances?: number
+  // the nodes of the cluster running the tasks of the job
+  engineNodes?: SeatunnelEngineNode[]
+  engineNodesComplete?: boolean
+}
+
+interface SeatunnelEngineNode {
+  host: string
+  port?: number | null
+  role: 'MASTER' | 'WORKER' | 'UNKNOWN'
+  taskGroups: number
 }
 
 interface SeatunnelSavepointResult {
@@ -144,6 +167,10 @@ interface SeatunnelRestoreItem {
   projectCode: number | null
   projectName: string | null
   savepointTime: string | null
+  // host:port of the DolphinScheduler worker of the task instance
+  workerHost?: string | null
+  // the nodes of the cluster which ran the job when it was stopped, host:port
+  engineNodes?: string[]
 }
 
 interface SeatunnelRestoreCandidates {
@@ -216,6 +243,7 @@ export {
   SeatunnelCluster,
   SeatunnelNode,
   SeatunnelJob,
+  SeatunnelEngineNode,
   SeatunnelSavepointResult,
   SeatunnelRestoreStatus,
   SeatunnelRestoreItem,

@@ -92,6 +92,42 @@ export default {
     tree_view: '工作流树形图',
     tree_limit: '限制大小',
     batch_copy: '批量复制',
+    batch_migrate: '批量迁移',
+    migrate_title: '迁移到其他项目',
+    migrate_tips:
+      '将工作流连同任务、版本、调度和历史记录迁移到其他项目，正在运行的作业不受影响',
+    migrate_target: '目标项目',
+    migrate_summary:
+      '{workflows} 个工作流、{tasks} 个任务、{instances} 条已结束的实例将迁移到 {target}。工作流和任务的编码保持不变，正在运行的作业（例如 SeaTunnel 流作业及其 Kafka offset）不受影响。',
+    migrate_blocked: '无法迁移',
+    migrate_blocker_NOT_IN_SOURCE_PROJECT: '工作流 {detail} 不属于当前项目',
+    migrate_blocker_NAME_EXISTS: '目标项目中已有名为 {detail} 的工作流',
+    migrate_blocker_SAME_PROJECT: '目标项目与当前项目相同',
+    migrate_blocker_EMPTY: '没有选择工作流',
+    migrate_confirm: '需要确认',
+    migrate_missing_parameters: '任务用到、但目标项目中没有的项目参数：',
+    migrate_copy_parameters: '复制到 {target}',
+    migrate_different_parameters:
+      '目标项目中值不同的项目参数（迁移后新实例使用目标项目的值）：',
+    migrate_task_groups:
+      '任务使用了当前项目的任务组（仍然生效，但在目标项目中编辑任务时选不到）：',
+    migrate_notices: '说明',
+    migrate_running:
+      '有 {n} 个实例正在运行：它们继续在 {source} 中运行和显示，结束后自动迁移。',
+    migrate_schedules:
+      '上线的调度会在目标项目中重新注册，不会重复或漏触发：{names}',
+    migrate_dependents:
+      '以下 DEPENDENT 任务依赖这些工作流，其依赖会自动改为目标项目：',
+    migrate_confirm_button: '迁移',
+    migrate_close: '关闭',
+    migrate_success: '迁移成功',
+    migrate_result:
+      '已迁移 {workflows} 个工作流、{tasks} 个任务、{instances} 条实例；更新了 {dependents} 处依赖；重新注册了 {schedules} 个调度。',
+    migrate_copied_parameters: '已复制的项目参数：{names}',
+    migrate_running_after:
+      '以下 {n} 个运行中的实例暂时留在当前项目，结束后自动迁移：',
+    migrate_schedule_errors:
+      '以下调度重新注册失败，请在目标项目中将其下线后再上线：',
     batch_delete: '批量删除',
     version_info: '版本信息',
     version: '版本',
@@ -772,6 +808,12 @@ export default {
     ai_picker_type_name: '列表中没有的名称，输入后回车加入',
     ai_picker_list_failed: '无法列出，可在下方手动输入名称',
     ai_picker_empty: '没有可选的对象',
+    ai_picker_earliest: '最早 {time} · 约 {age}',
+    ai_picker_earliest_tip: '最早一条消息的时间：{time}',
+    ai_picker_age_days: '{n} 天',
+    ai_picker_age_hours: '{n} 小时',
+    ai_picker_age_minutes: '{n} 分钟',
+    ai_picker_empty_topic: '空 topic',
     ai_picker_sink_hint:
       '勾选表：写入已有表；点击库 / schema：在其中自动新建表',
     ai_picker_no_auto_create:
@@ -825,7 +867,7 @@ export default {
     task_name_generated: '已按规范生成名称',
     task_name_rule:
       '按配置生成名称：来源类型_来源对象_to_目标类型_目标对象，流式作业以 _stream 结尾，与工作流中已有任务重名时加 _2',
-    task_name_example: '例如：mysql_orders_to_databricks_orders',
+    task_name_example: '例如：kafka_orders_postgresql（来源_目标表_目标）',
     ai_sync_button: '生成同步配置',
     ai_sync_short: '同步',
     ai_sync_message: '将「{source}」的数据同步至「{sink}」，其他参数使用默认值',
@@ -1263,6 +1305,67 @@ export default {
     delete: '删除',
     delete_confirm: '确定删除吗?',
     success: '成功'
+  },
+  kafka_start: {
+    title: '设置消费起点',
+    button: '设置消费起点',
+    button_tips: '设置 Kafka 消费组从哪里开始消费',
+    based_on_saved: '按已保存的任务配置读取',
+    load_failed: '读取失败：任务还没有保存时，请先保存任务',
+    group: '消费组',
+    topics: 'Topic',
+    no_source: '这个任务没有 Kafka source',
+    state_ready: '已初始化：从上次提交的位置继续，积压 {lag} 条',
+    state_new: '未初始化：首次启动前需要设置消费起点，否则作业启动即失败',
+    state_expired:
+      'offset 已过期：部分已提交的 offset 已被 topic 的保留策略删除，直接启动会失败',
+    state_error: '读取消费组失败：{error}',
+    earliest_kept: 'topic 中最早的消息：{time}',
+    running:
+      '任务正在运行，请先停止任务再设置；从 savepoint 恢复时以 savepoint 为准',
+    not_group_offsets:
+      '作业配置为 start_mode = {mode}：每次启动和失败重试都会从这里重新开始，可能丢数据。建议改为 group_offsets',
+    latest: '最新',
+    latest_tips: '只消费新写入的消息',
+    earliest: '最早',
+    earliest_tips: 'topic 中保留的全部消息',
+    timestamp: '指定时间',
+    timestamp_tips: '从该时间之后的第一条消息开始',
+    time_placeholder: '选择开始时间',
+    preview_loading: '正在计算影响…',
+    skipped: '将跳过 {n} 条消息',
+    reread: '将重新消费 {n} 条消息',
+    pending: '启动后待消费 {n} 条',
+    unchanged: '与当前位置相同',
+    apply: '设置',
+    apply_confirm: '确定将消费组 {group} 的消费起点设置为“{position}”吗？',
+    apply_confirm_skip:
+      '将消费组 {group} 的消费起点设置为“{position}”会跳过 {n} 条消息，跳过的消息不会被同步。确定设置吗？',
+    applied: '已设置消费起点',
+    partitions: '分区详情',
+    partition: '分区',
+    committed: '已提交',
+    lag: '积压',
+    range: '可消费范围',
+    target: '设置后',
+    not_committed: '未提交',
+    check_title: 'Kafka 消费起点',
+    check_reset: '设置消费起点',
+    check_reset_title:
+      '{task}：重新设置消费组 {group} 的消费起点，确定后先写入消费组再启动',
+    check_reset_cancel: '取消，从上次位置继续',
+    check_reset_skip_confirm: '我已确认将跳过 {n} 条消息，这些消息不会被同步',
+    check_reset_skip_required: '新的消费起点会跳过消息，请先勾选确认',
+    check_reset_wait: '正在计算新消费起点的影响，请稍后再确定',
+    check_applied: '已设置 {n} 个消费组的消费起点',
+    check_ready: '{task}：从上次提交的位置继续（积压 {lag} 条）',
+    check_choose: '{task}：消费组 {group} 未初始化，请选择从哪里开始消费',
+    check_expired:
+      '{task}：消费组 {group} 的 offset 已过期，请重新选择消费起点',
+    check_running: '{task}：正在运行，不修改消费组',
+    check_failed: '设置消费起点失败，未启动：{error}',
+    check_timing_tips:
+      '定时调度首次运行前需要初始化消费组，确定时将按所选位置设置'
   },
   preference: {
     edit_preference: '修改项目偏好设置',

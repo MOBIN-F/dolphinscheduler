@@ -71,6 +71,15 @@ public interface SeatunnelConnectionService {
     ObjectDescription describe(User loginUser, String connKey, String object);
 
     /**
+     * Reads at most five messages of a topic of a Kafka connection, with the personal data masked: the partitions
+     * are assigned, no offset is committed
+     */
+    org.apache.dolphinscheduler.ai.connection.KafkaMessagePeeker.PeekResult peek(
+                                                                                 User loginUser, String connKey,
+                                                                                 String topic,
+                                                                                 org.apache.dolphinscheduler.ai.connection.KafkaMessagePeeker.PeekRequest request);
+
+    /**
      * The selected connections of an AI assistant request.
      *
      * @param selections the selections for the prompt, the secrets are masked

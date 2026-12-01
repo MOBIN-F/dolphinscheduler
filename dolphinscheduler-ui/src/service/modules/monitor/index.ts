@@ -64,10 +64,12 @@ export function savepointSeatunnelJob(jobId: string): any {
   })
 }
 
-export function savepointSeatunnelCluster(): any {
+// the chosen jobs, all the running jobs without them
+export function savepointSeatunnelCluster(jobIds?: string[]): any {
   return axios({
     url: '/monitor/seatunnel-cluster/savepoint',
-    method: 'post'
+    method: 'post',
+    data: jobIds && jobIds.length ? { jobIds: jobIds.join(',') } : {}
   })
 }
 

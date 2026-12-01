@@ -142,6 +142,9 @@ public class WorkflowDefinitionServiceTest extends BaseServiceTestTool {
 
     private SeatunnelConnectionService seatunnelConnectionService;
 
+    @Mock
+    private WorkflowMigrationService workflowMigrationService;
+
     @InjectMocks
     private WorkflowDefinitionServiceImpl workflowDefinitionService;
 
@@ -513,27 +516,11 @@ public class WorkflowDefinitionServiceTest extends BaseServiceTestTool {
         Mockito.doNothing().when(projectService)
                 .checkProjectAndAuthThrowException(user, project2, TASK_DEFINITION_MOVE);
 
-        WorkflowDefinition definition = getWorkflowDefinition();
-        definition.setVersion(1);
-        List<WorkflowDefinition> workflowDefinitionList = new ArrayList<>();
-        workflowDefinitionList.add(definition);
-        Set<Long> definitionCodes = new HashSet<>();
-        // Change this catch NumberFormatException
-        for (String code : String.valueOf(processDefinitionCode).split(Constants.COMMA)) {
-            try {
-                long parse = Long.parseLong(code);
-                definitionCodes.add(parse);
-            } catch (NumberFormatException e) {
-                Assertions.fail();
-            }
-        }
-        when(workflowDefinitionDao.queryByCodes(definitionCodes)).thenReturn(workflowDefinitionList);
-        when(processService.saveWorkflowDefine(user, definition, Boolean.TRUE, Boolean.TRUE)).thenReturn(2);
-        when(workflowTaskRelationDao.queryByWorkflowDefinitionCode(processDefinitionCode))
-                .thenReturn(getProcessTaskRelation());
-
+        // the workflows move with their tasks, versions, schedules and history
         Assertions.assertDoesNotThrow(() -> workflowDefinitionService.batchMoveWorkflowDefinition(
                 user, projectCode, String.valueOf(processDefinitionCode), projectCodeOther));
+        Mockito.verify(workflowMigrationService).migrate(user, projectCode,
+                Lists.newArrayList(processDefinitionCode), projectCodeOther, false);
     }
 
     @Test

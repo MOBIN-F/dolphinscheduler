@@ -229,7 +229,7 @@ public class SeatunnelSyncServiceTest {
 
     @Test
     public void testTaskName() {
-        Assertions.assertEquals("http_open_meteo_forecast_to_console", service.taskName(
+        Assertions.assertEquals("http_open_meteo_forecast_console", service.taskName(
                 "source { Http { url = \"https://api.open-meteo.com/v1/forecast\" } }\nsink { Console {} }"));
         ServiceException error = Assertions.assertThrows(ServiceException.class, () -> service.taskName(""));
         Assertions.assertEquals(Status.SEATUNNEL_TASK_NAME_FAILED.getCode(), error.getCode());

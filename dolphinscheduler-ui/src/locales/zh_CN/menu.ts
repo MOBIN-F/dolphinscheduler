@@ -45,6 +45,7 @@ export default {
   db: 'DB',
   seatunnel_cluster: 'SeaTunnel',
   kafka_lag: 'Kafka 消费延迟',
+  kafka_messages: 'Kafka 消息查看',
   statistical_manage: '统计管理',
   statistics: 'Statistics',
   audit_log: '审计日志',

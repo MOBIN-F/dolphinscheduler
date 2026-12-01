@@ -44,6 +44,7 @@ export default {
   db: 'DB',
   seatunnel_cluster: 'SeaTunnel',
   kafka_lag: 'Kafka Consumer Lag',
+  kafka_messages: 'Kafka Messages',
   statistical_manage: 'Statistical Manage',
   statistics: 'Statistics',
   audit_log: 'Audit Log',

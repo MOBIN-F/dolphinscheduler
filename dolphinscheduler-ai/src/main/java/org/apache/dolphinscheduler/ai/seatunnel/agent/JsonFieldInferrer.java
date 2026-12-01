@@ -312,15 +312,17 @@ public class JsonFieldInferrer {
     }
 
     private static String stringFormat(String value) {
-        if (TIMESTAMP_ZONE.matcher(value).matches()) {
+        Matcher zoned = TIMESTAMP_ZONE.matcher(value);
+        if (zoned.matches()) {
             // the json format of SeaTunnel 2.3.13 parses no time zone: 2026-10-06T12:32:04Z fails as timestamp
-            return "looks like timestamp with time zone (ISO 8601): declare it string, the json format of SeaTunnel "
-                    + "can not parse it as timestamp";
+            return "looks like timestamp with time zone (ISO 8601) yyyy-MM-dd'T'HH:mm"
+                    + seconds(zoned.group(1), zoned.group(2))
+                    + ": declare it string, the json format of SeaTunnel can not parse it as timestamp";
         }
         Matcher timestamp = TIMESTAMP.matcher(value);
         if (timestamp.matches()) {
             return "looks like timestamp yyyy-MM-dd" + ("T".equals(timestamp.group(1)) ? "'T'" : " ") + "HH:mm"
-                    + (timestamp.group(2) == null ? "" : ":ss") + (timestamp.group(3) == null ? "" : ".SSS");
+                    + seconds(timestamp.group(2), timestamp.group(3));
         }
         if (DATE.matcher(value).matches()) {
             return "looks like date yyyy-MM-dd";
@@ -334,12 +336,32 @@ public class JsonFieldInferrer {
         return null;
     }
 
+    /**
+     * @return the seconds and the fraction of a time in its precision: {@code .123456} is {@code :ss.SSSSSS}, so that
+     *         the value is parsed without losing digits
+     */
+    private static String seconds(String seconds, String fraction) {
+        if (seconds == null) {
+            return "";
+        }
+        return ":ss" + (fraction == null ? "" : "." + "S".repeat(fraction.length() - 1));
+    }
+
+    /**
+     * The precision of an epoch number from its digits, e.g. 1793952252681 is in milliseconds
+     */
     private static String epochFormat(String value) {
         if (value.matches("1\\d{9}")) {
             return "looks like epoch seconds";
         }
         if (value.matches("1\\d{12}")) {
             return "looks like epoch milliseconds";
+        }
+        if (value.matches("1\\d{15}")) {
+            return "looks like epoch microseconds";
+        }
+        if (value.matches("1\\d{18}")) {
+            return "looks like epoch nanoseconds";
         }
         return null;
     }

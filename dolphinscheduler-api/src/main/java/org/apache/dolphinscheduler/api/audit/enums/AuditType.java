@@ -68,6 +68,7 @@ import static org.apache.dolphinscheduler.common.enums.AuditOperationType.EXPORT
 import static org.apache.dolphinscheduler.common.enums.AuditOperationType.FORCE_SUCCESS;
 import static org.apache.dolphinscheduler.common.enums.AuditOperationType.IMPORT;
 import static org.apache.dolphinscheduler.common.enums.AuditOperationType.MODIFY;
+import static org.apache.dolphinscheduler.common.enums.AuditOperationType.MOVE;
 import static org.apache.dolphinscheduler.common.enums.AuditOperationType.OFFLINE;
 import static org.apache.dolphinscheduler.common.enums.AuditOperationType.ONLINE;
 import static org.apache.dolphinscheduler.common.enums.AuditOperationType.RELEASE;
@@ -117,6 +118,7 @@ public enum AuditType {
     WORKFLOW_RELEASE(WORKFLOW, RELEASE, WorkflowAuditOperatorImpl.class, new String[]{WORKFLOW_DEFINITION_CODE},
             new String[]{}),
     WORKFLOW_COPY(WORKFLOW, COPY, WorkflowAuditOperatorImpl.class, new String[]{CODES}, new String[]{}),
+    WORKFLOW_MOVE(WORKFLOW, MOVE, WorkflowAuditOperatorImpl.class, new String[]{CODES}, new String[]{}),
     WORKFLOW_EXPORT(WORKFLOW, EXPORT, WorkflowAuditOperatorImpl.class, new String[]{CODES}, new String[]{}),
     WORKFLOW_DELETE(WORKFLOW, DELETE, WorkflowAuditOperatorImpl.class, new String[]{CODE}, new String[]{}),
     WORKFLOW_BATCH_DELETE(WORKFLOW, BATCH_DELETE, WorkflowAuditOperatorImpl.class, new String[]{CODES}, new String[]{}),
@@ -146,6 +148,7 @@ public enum AuditType {
     TASK_DELETE(TASK, DELETE, TaskAuditOperatorImpl.class, new String[]{CODE}, new String[]{}),
     TASK_RELEASE(TASK, RELEASE, TaskAuditOperatorImpl.class, new String[]{CODE}, new String[]{}),
     TASK_START(TASK, START, TaskAuditOperatorImpl.class, new String[]{CODE}, new String[]{}),
+    SEATUNNEL_KAFKA_OFFSET_SET(TASK, MODIFY, TaskAuditOperatorImpl.class, new String[]{CODE}, new String[]{}),
     TASK_INSTANCE_FORCE_SUCCESS(TASK_INSTANCE, FORCE_SUCCESS, TaskInstancesAuditOperatorImpl.class, new String[]{ID},
             new String[]{}),
 

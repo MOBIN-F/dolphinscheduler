@@ -218,7 +218,8 @@ public class WorkflowInstanceServiceImpl extends BaseServiceImpl implements Work
                 processService.findWorkflowDefinition(workflowInstance.getWorkflowDefinitionCode(),
                         workflowInstance.getWorkflowDefinitionVersion());
 
-        if (workflowDefinition == null || projectCode != workflowDefinition.getProjectCode()) {
+        if (workflowDefinition == null
+                || !inProject(projectCode, workflowInstance.getProjectCode(), workflowDefinition.getProjectCode())) {
             log.error("workflow definition does not exist, projectCode: {}.", projectCode);
             throw new ServiceException(Status.WORKFLOW_DEFINITION_NOT_EXIST, workflowInstanceId);
         }
@@ -305,7 +306,8 @@ public class WorkflowInstanceServiceImpl extends BaseServiceImpl implements Work
                 .orElseThrow(() -> new ServiceException(WORKFLOW_INSTANCE_NOT_EXIST, workflowInstanceId));
         WorkflowDefinition workflowDefinition =
                 workflowDefinitionDao.queryByCode(workflowInstance.getWorkflowDefinitionCode()).orElse(null);
-        if (workflowDefinition != null && projectCode != workflowDefinition.getProjectCode()) {
+        if (workflowDefinition != null
+                && !inProject(projectCode, workflowInstance.getProjectCode(), workflowDefinition.getProjectCode())) {
             log.error("workflow definition does not exist, projectCode:{}, workflowInstanceId:{}.", projectCode,
                     workflowInstanceId);
             throw new ServiceException(WORKFLOW_INSTANCE_NOT_EXIST, workflowInstanceId);
@@ -407,7 +409,8 @@ public class WorkflowInstanceServiceImpl extends BaseServiceImpl implements Work
         }
 
         TaskDefinition taskDefinition = taskDefinitionDao.queryByCode(taskInstance.getTaskCode());
-        if (taskDefinition != null && projectCode != taskDefinition.getProjectCode()) {
+        if (taskDefinition != null
+                && !inProject(projectCode, taskInstance.getProjectCode(), taskDefinition.getProjectCode())) {
             log.error("Task definition does not exist, projectCode:{}, taskDefinitionCode:{}.", projectCode,
                     taskInstance.getTaskCode());
             throw new ServiceException(Status.TASK_INSTANCE_NOT_EXISTS, taskId);
@@ -614,7 +617,8 @@ public class WorkflowInstanceServiceImpl extends BaseServiceImpl implements Work
 
         WorkflowDefinition workflowDefinition =
                 workflowDefinitionDao.queryByCode(workflowInstance.getWorkflowDefinitionCode()).orElse(null);
-        if (workflowDefinition != null && projectCode != workflowDefinition.getProjectCode()) {
+        if (workflowDefinition != null
+                && !inProject(projectCode, workflowInstance.getProjectCode(), workflowDefinition.getProjectCode())) {
             log.error("workflow definition does not exist, projectCode:{}, workflowDefinitionCode:{}.", projectCode,
                     workflowInstance.getWorkflowDefinitionCode());
             throw new ServiceException(WORKFLOW_INSTANCE_NOT_EXIST, workflowInstanceId);
@@ -720,7 +724,8 @@ public class WorkflowInstanceServiceImpl extends BaseServiceImpl implements Work
         WorkflowDefinition workflowDefinition = workflowDefinitionLogMapper.queryByDefinitionCodeAndVersion(
                 workflowInstance.getWorkflowDefinitionCode(),
                 workflowInstance.getWorkflowDefinitionVersion());
-        if (workflowDefinition == null || projectCode != workflowDefinition.getProjectCode()) {
+        if (workflowDefinition == null
+                || !inProject(projectCode, workflowInstance.getProjectCode(), workflowDefinition.getProjectCode())) {
             log.error("workflow definition does not exist, projectCode:{}, workflowDefinitionCode:{}.", projectCode,
                     workflowInstance.getWorkflowDefinitionCode());
             throw new ServiceException(WORKFLOW_INSTANCE_NOT_EXIST, workflowInstanceId);
@@ -839,5 +844,14 @@ public class WorkflowInstanceServiceImpl extends BaseServiceImpl implements Work
             deleteWorkflowInstanceById(subWorkflowInstanceId);
         }
         workflowInstanceMapDao.deleteByParentId(workflowInstanceId);
+    }
+
+    /**
+     * The instance is in the project, or its workflow is: the instances which were running when their workflow moved
+     * to another project stay in the former one until they end, they are opened from both
+     */
+    static boolean inProject(long projectCode, Long instanceProjectCode, long definitionProjectCode) {
+        return instanceProjectCode != null && instanceProjectCode == projectCode
+                || definitionProjectCode == projectCode;
     }
 }

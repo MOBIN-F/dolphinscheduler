@@ -23,7 +23,13 @@ import org.apache.dolphinscheduler.ai.security.SensitiveData;
 import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.admin.DescribeTopicsOptions;
+import org.apache.kafka.clients.admin.ListOffsetsOptions;
+import org.apache.kafka.clients.admin.ListOffsetsResult;
+import org.apache.kafka.clients.admin.ListOffsetsResult.ListOffsetsResultInfo;
 import org.apache.kafka.clients.admin.ListTopicsOptions;
+import org.apache.kafka.clients.admin.OffsetSpec;
+import org.apache.kafka.clients.admin.TopicDescription;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -43,9 +49,12 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
@@ -60,6 +69,7 @@ public class KafkaConnectionBrowser implements ConnectionBrowser {
 
     static final int MAX_SAMPLES = 5;
     static final int MAX_SAMPLE_CHARS = 4000;
+    static final Duration MAX_EARLIEST_WAIT = Duration.ofSeconds(5);
 
     private final Duration timeout;
     private final ObjectMapper mapper = new ObjectMapper();
@@ -85,8 +95,12 @@ public class KafkaConnectionBrowser implements ConnectionBrowser {
     @Override
     public List<BrowseNode> list(SeatunnelConnection connection, String parent) {
         try {
-            return listTopics(connection).stream().map(topic -> new BrowseNode(topic, topic, true))
-                    .collect(Collectors.toList());
+            try (Admin admin = Admin.create(properties(connection))) {
+                List<String> topics = listTopics(admin);
+                Map<String, Long> earliest = earliest(admin, topics);
+                return topics.stream().map(topic -> new BrowseNode(topic, topic, true, earliest.get(topic)))
+                        .collect(Collectors.toList());
+            }
         } catch (Exception e) {
             throw new IllegalStateException(explain(e, connection, null)
                     + ". The topic name can still be typed when the user may read the topic", e);
@@ -95,11 +109,76 @@ public class KafkaConnectionBrowser implements ConnectionBrowser {
 
     private List<String> listTopics(SeatunnelConnection connection) throws Exception {
         try (Admin admin = Admin.create(properties(connection))) {
-            return admin.listTopics(new ListTopicsOptions().listInternal(false)
-                    .timeoutMs((int) timeout.toMillis()))
-                    .names().get(timeout.toMillis(), TimeUnit.MILLISECONDS)
-                    .stream().sorted().collect(Collectors.toList());
+            return listTopics(admin);
         }
+    }
+
+    private List<String> listTopics(Admin admin) throws Exception {
+        return admin.listTopics(new ListTopicsOptions().listInternal(false)
+                .timeoutMs((int) timeout.toMillis()))
+                .names().get(timeout.toMillis(), TimeUnit.MILLISECONDS)
+                .stream().sorted().collect(Collectors.toList());
+    }
+
+    /**
+     * The time of the earliest message of the topics, from the time index of the brokers: the first message with a
+     * timestamp of 0 or later, no message is read. Shown to the user to tell how long the topic keeps its messages.
+     *
+     * @return the time by topic, without the topics whose time is unknown; the topics are listed anyway
+     */
+    private Map<String, Long> earliest(Admin admin, List<String> topics) {
+        if (topics.isEmpty()) {
+            return Map.of();
+        }
+        // The listing waits for the times a few seconds at most
+        long budget = Math.min(timeout.toMillis(), MAX_EARLIEST_WAIT.toMillis());
+        long deadline = System.currentTimeMillis() + budget;
+        try {
+            Map<String, TopicDescription> descriptions = admin.describeTopics(topics,
+                    new DescribeTopicsOptions().timeoutMs((int) budget))
+                    .allTopicNames().get(budget, TimeUnit.MILLISECONDS);
+            Map<TopicPartition, OffsetSpec> specs = new HashMap<>();
+            descriptions.forEach((topic, description) -> description.partitions().forEach(
+                    partition -> specs.put(new TopicPartition(topic, partition.partition()),
+                            OffsetSpec.forTimestamp(0L))));
+            long left = Math.max(1, deadline - System.currentTimeMillis());
+            ListOffsetsResult result = admin.listOffsets(specs,
+                    new ListOffsetsOptions().timeoutMs((int) left));
+            Map<String, Map<TopicPartition, ListOffsetsResultInfo>> byTopic = new HashMap<>();
+            Set<String> unknown = new HashSet<>();
+            for (TopicPartition partition : specs.keySet()) {
+                try {
+                    long wait = Math.max(1, deadline - System.currentTimeMillis());
+                    ListOffsetsResultInfo info = result.partitionResult(partition).get(wait, TimeUnit.MILLISECONDS);
+                    byTopic.computeIfAbsent(partition.topic(), topic -> new HashMap<>()).put(partition, info);
+                } catch (Exception e) {
+                    // e.g. a partition without a leader: the time of the topic is unknown
+                    unknown.add(partition.topic());
+                }
+            }
+            Map<String, Long> times = new HashMap<>();
+            byTopic.forEach((topic, infos) -> {
+                if (!unknown.contains(topic)) {
+                    times.put(topic, earliest(infos));
+                }
+            });
+            return times;
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return Map.of();
+        }
+    }
+
+    /**
+     * @return the earliest timestamp of the partitions, {@link BrowseNode#EMPTY} when no partition has a message
+     */
+    static long earliest(Map<TopicPartition, ListOffsetsResultInfo> partitions) {
+        return partitions.values().stream()
+                .filter(info -> info.offset() >= 0 && info.timestamp() >= 0)
+                .mapToLong(ListOffsetsResultInfo::timestamp)
+                .min().orElse(BrowseNode.EMPTY);
     }
 
     @Override

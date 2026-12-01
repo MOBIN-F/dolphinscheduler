@@ -53,6 +53,7 @@ import { ArrowDownOutlined, ArrowUpOutlined } from '@vicons/antd'
 import { IDefinitionData } from '../types'
 import styles from '../index.module.scss'
 import { queryProjectPreferenceByProjectCode } from '@/service/modules/projects-preference'
+import KafkaStartCheck from '@/components/seatunnel/kafka-start-check'
 
 const props = {
   row: {
@@ -96,7 +97,11 @@ export default defineComponent({
       ctx.emit('update:show')
     }
 
-    const handleStart = () => {
+    // the consumer groups of the Kafka sources without a start position get the chosen one before the start
+    const kafkaStartRef = ref()
+
+    const handleStart = async () => {
+      if (kafkaStartRef.value && !(await kafkaStartRef.value.prepare())) return
       handleStartDefinition(props.row.code, props.row.version)
     }
 
@@ -329,7 +334,8 @@ export default defineComponent({
       () => {
         if (props.show) {
           getStartParamsList(props.row.code)
-          startState.startForm.seatunnelRestore = true
+          // not checked by default: the user chooses to restore the savepoints
+          startState.startForm.seatunnelRestore = false
           restructureForm(startState.startForm)
           if (props.taskCode)
             startState.startForm.startNodeList = props.taskCode
@@ -347,6 +353,7 @@ export default defineComponent({
       showTaskDependType,
       hideModal,
       handleStart,
+      kafkaStartRef,
       generalWarningTypeListOptions,
       generalPriorityList,
       renderLabel,
@@ -699,6 +706,15 @@ export default defineComponent({
               }}
             </NDynamicInput>
           </NFormItem>
+          {this.hasSeatunnelTask && (
+            <KafkaStartCheck
+              ref='kafkaStartRef'
+              active={this.show}
+              projectCode={this.projectCode}
+              workflowCode={this.row.code}
+              taskCodes={this.startForm.startNodeList}
+            />
+          )}
           {this.hasSeatunnelTask && (
             <NFormItem
               label={t('project.workflow.seatunnel_savepoint')}

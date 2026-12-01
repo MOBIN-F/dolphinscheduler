@@ -74,8 +74,9 @@ public class SinkSchemaHintTest {
         Assertions.assertTrue(hint.contains("    ts = \"bigint\"\n"), hint);
         Assertions.assertTrue(hint.contains("ts (epoch milliseconds): keep \"bigint\""), hint);
         // the conversions which are sure, the others are told to the user
-        Assertions.assertTrue(hint.contains("PARSEDATETIME(FROM_UNIXTIME(ts / 1000, 'yyyy-MM-dd HH:mm:ss', 'UTC'), "
-                + "'yyyy-MM-dd HH:mm:ss') AS ts"), hint);
+        Assertions.assertTrue(hint.contains(
+                "PARSEDATETIME(CONCAT(FROM_UNIXTIME(ts / 1000, 'yyyy-MM-dd HH:mm:ss', 'UTC'), '.', LPAD(CAST(MOD(ts, 1000) AS STRING), 3, '0')), 'yyyy-MM-dd HH:mm:ss.SSS') AS ts"),
+                hint);
         Assertions.assertTrue(hint.contains("CAST(paid AS BOOLEAN) AS paid"), hint);
         Assertions.assertTrue(hint.contains("    paid = \"int\"\n"), hint);
         Assertions.assertTrue(hint.contains("paid (a number, not true / false)"), hint);
@@ -112,8 +113,8 @@ public class SinkSchemaHintTest {
         Assertions.assertTrue(hint.contains("    Payload {\n      Deal = \"bigint\"\n      Login = \"bigint\"\n"
                 + "      Profit = \"decimal(18, 2)\"\n      Time = \"bigint\"\n    }\n"), hint);
         Assertions.assertTrue(hint.contains("`SELECT Payload.Deal AS deal, Payload.Login AS login, "
-                + "Payload.Profit AS profit, PARSEDATETIME(FROM_UNIXTIME(Payload.`Time` / 1000, "
-                + "'yyyy-MM-dd HH:mm:ss', 'UTC'), 'yyyy-MM-dd HH:mm:ss') AS `time` FROM"), hint);
+                + "Payload.Profit AS profit, PARSEDATETIME(CONCAT(FROM_UNIXTIME(Payload.`Time` / 1000, 'yyyy-MM-dd HH:mm:ss', 'UTC'), '.', LPAD(CAST(MOD(Payload.`Time`, 1000) AS STRING), 3, '0')), 'yyyy-MM-dd HH:mm:ss.SSS') AS `time` FROM"),
+                hint);
         Assertions.assertTrue(hint.contains("Payload.Time (epoch milliseconds): keep \"bigint\""), hint);
         Assertions.assertTrue(hint.contains("can not CAST a string AS TIMESTAMP"), hint);
         // a field in an array is not a column
